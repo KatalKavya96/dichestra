@@ -43,15 +43,20 @@ export interface Review {
  * Asks an agent to review a change. Throws if it does not deliver a review, because
  * silence must not count as approval.
  */
-export async function review(request: ReviewRequest, options: RunAgentOptions): Promise<Review> {
+export async function review(
+  request: ReviewRequest,
+  options: RunAgentOptions & { onPrompt: (prompt: string) => void },
+): Promise<Review> {
   const { reviewer, checkout, patch, limits } = request;
   if (patch.length > MAX_PATCH_CHARS) {
     throw new Error(`The change is too large to review (${patch.length} characters)`);
   }
 
+  const prompt = reviewPrompt(request);
+  options.onPrompt(prompt);
   let findings: Finding[] | undefined;
   const server = await McpHttpServer.start(["reviewer"], () => {
-    const mcp = new McpServer({ name: "dichestra", version: "0.5.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.6.0" });
     mcp.registerTool(
       "submit_review",
       {
@@ -70,7 +75,7 @@ export async function review(request: ReviewRequest, options: RunAgentOptions): 
     const outcome = await runAgent(
       reviewer.adapter,
       {
-        prompt: reviewPrompt(request),
+        prompt,
         cwd: checkout,
         limits,
         readOnly: true,

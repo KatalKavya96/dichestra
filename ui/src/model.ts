@@ -280,6 +280,9 @@ function applyToThread(
       thread.verdict = { status: event.status, reason: event.reason };
       thread.status = event.status;
       break;
+    case "work_started":
+    case "tool_result":
+    case "plan_limits":
     case "session":
     case "result":
       return; // nothing in these that the panel does not show elsewhere

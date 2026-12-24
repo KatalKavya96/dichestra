@@ -50,8 +50,8 @@ export class Hub {
     return hub;
   }
 
-  readonly push = (runId: string, { raw: _, ...entry }: LogEntry): void => {
-    this.entries.push({ runId, ...entry });
+  readonly push = (runId: string, entry: LogEntry): void => {
+    this.entries.push({ runId, ...withoutBulk(entry) });
     for (const resume of [...this.waiting]) resume();
   };
 
@@ -65,6 +65,22 @@ export class Hub {
 
   find(runId: string, type: string): HubEntry | undefined {
     return this.entries.findLast((entry) => entry.runId === runId && entry.type === type);
+  }
+
+  /** The most recent entry of a type from any run. */
+  latest(type: string): HubEntry | undefined {
+    return this.entries.findLast((entry) => entry.type === type);
+  }
+
+  /** One complete entry, with everything that is too large to send for each of them. */
+  async full(runId: string, seq: number): Promise<LogEntry | undefined> {
+    // Only runs we know become part of a path.
+    if (!this.entries.some((entry) => entry.runId === runId)) return undefined;
+    const text = await readFile(logFile(this.repo, runId), "utf8").catch(() => "");
+    return text
+      .split("\n")
+      .flatMap(parseEntry)
+      .find((entry) => entry.seq === seq);
   }
 
   slice(from: number, limit: number): HubEntry[] {
@@ -104,6 +120,20 @@ export class Hub {
       };
     });
   }
+}
+
+/** Prompts and outputs can be huge, and the browser needs them only when one is opened. */
+const BULK: Record<string, string[]> = {
+  tool_result: ["output"],
+  work_started: ["prompt"],
+  instructions: ["system", "prompt"],
+};
+
+function withoutBulk({ raw: _, ...entry }: LogEntry): Omit<LogEntry, "raw"> {
+  const bulk = BULK[entry.type];
+  if (!bulk) return entry;
+  const data = Object.entries(entry.data as object).filter(([key]) => !bulk.includes(key));
+  return { ...entry, data: Object.fromEntries(data) };
 }
 
 /** The last line can be cut off if the process was killed while writing it. */

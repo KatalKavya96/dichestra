@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { api } from "../api.js";
-import { openDiff, openThread } from "../dock.js";
+import { openDiff, openThread, openTrace } from "../dock.js";
 import { type ChatItem, hasEnded, type Run } from "../model.js";
 import { describe } from "../parts/describe.js";
 import { PlanCard } from "../parts/plan-card.js";
@@ -12,6 +12,7 @@ import { attempt, useStore } from "../store.js";
 export function ChatPanel() {
   const order = useStore((state) => state.runs.order);
   const live = useStore((state) => state.connection !== "connecting");
+  const replaying = useStore((state) => state.replay !== undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
 
@@ -43,7 +44,7 @@ export function ChatPanel() {
           ))}
         </div>
       </div>
-      <Composer />
+      {!replaying && <Composer />}
     </div>
   );
 }
@@ -76,7 +77,12 @@ function RunView({ id }: { id: string }) {
         <Item key={item.seq} run={run} item={item} />
       ))}
       {run.error && <p className="problem">{run.error}</p>}
-      <Status value={run.status} />
+      <div className="thread-foot">
+        <Status value={run.status} />
+        <button type="button" className="link small" onClick={() => openTrace(id)}>
+          Trace
+        </button>
+      </div>
     </article>
   );
 }
@@ -153,8 +159,8 @@ function ThreadCard({ runId, threadId }: { runId: string; threadId: string }) {
 function Composer() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const active = useStore(({ runs }) => {
-    const run = runs.byId[runs.order.at(-1) ?? ""];
+  const active = useStore(({ live }) => {
+    const run = live.byId[live.order.at(-1) ?? ""];
     return run && run.goal !== null && !hasEnded(run) ? run.id : undefined;
   });
 

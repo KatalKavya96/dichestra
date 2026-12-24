@@ -9,9 +9,9 @@ export function Announcer() {
 
   useEffect(
     () =>
-      useStore.subscribe(({ runs }, { runs: before }) => {
-        if (runs === before) return;
-        const news = changes(before, runs);
+      useStore.subscribe(({ live }, { live: before }) => {
+        if (live === before) return;
+        const news = changes(before, live);
         if (news.polite || news.urgent) setText(news);
       }),
     [],

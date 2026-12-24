@@ -91,6 +91,57 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     expect(problems).toEqual([]);
   });
 
+  it("replays a finished run without calling anything", async () => {
+    const reading: [string, unknown][] = [["read_file", { path: "app.txt" }]];
+    const { model, seen } = scriptedModel([reading, [["submit_plan", PLAN]], "Both are ready."]);
+    const { server } = await startServer(model);
+    const { page, problems } = await open(server.url);
+    await page.getByLabel("Goal").fill("Add a health endpoint");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Start 2 tasks" }).click();
+    await page.getByRole("button", { name: "Merge into my branch" }).waitFor();
+    await page.getByText("Both are ready.").waitFor();
+
+    await page.locator(".chat").getByRole("button", { name: "Trace" }).click();
+    const trace = page.locator(".trace");
+    await trace.getByRole("button", { name: /^read_file app.txt/ }).click();
+    await trace.locator("pre", { hasText: "one" }).first().waitFor();
+    await shoot(page, "5-trace");
+    expect(await trace.locator(".trace-row.is-wait").innerText()).toContain("Waiting for you");
+
+    // At the moment the plan arrived, it was open and nothing had been built.
+    await trace.getByRole("button", { name: /^Waiting for you/ }).click();
+    await trace.getByRole("button", { name: "Show everything as it was then" }).click();
+    const chat = page.locator(".chat");
+    await chat.locator(".status", { hasText: "Waiting for you" }).waitFor();
+    expect(await chat.locator(".thread-card").count()).toBe(0);
+    // What is over cannot be decided again.
+    expect(await page.getByRole("button", { name: "Start 2 tasks" }).count()).toBe(0);
+    await shoot(page, "6-replay");
+
+    await page.getByLabel("Speed").selectOption("20");
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await chat.getByText("Both are ready.").waitFor();
+    expect(await page.getByRole("button", { name: "Merge into my branch" }).count()).toBe(0);
+    await page.getByRole("button", { name: "Back to the present" }).click();
+    await page.getByRole("button", { name: "Merge into my branch" }).waitFor();
+    expect(seen).toHaveLength(3);
+    expect(problems).toEqual([]);
+  });
+
+  it("shows each vendor's own numbers in a tab of its own", async () => {
+    const { server } = await startServer(scriptedModel([]).model);
+    const { page, problems } = await open(server.url);
+    await page.getByLabel("Panels").selectOption({ label: "Accounts" });
+    const accounts = page.locator(".accounts");
+    await accounts.getByText("It has not reported any yet").waitFor();
+    await accounts.getByRole("tab", { name: "Claude Code" }).press("ArrowRight");
+    await accounts.getByText("34% used").waitFor();
+    await shoot(page, "7-accounts");
+    expect(await accounts.getByRole("link").getAttribute("href")).toContain("chatgpt.com");
+    expect(problems).toEqual([]);
+  });
+
   it("sends a change request back to the coordinator", async () => {
     const smaller = { ...PLAN, summary: "Only the API", tasks: PLAN.tasks.slice(0, 1) };
     const { model, results } = scriptedModel([[["submit_plan", PLAN]], [["submit_plan", smaller]]]);

@@ -5,7 +5,7 @@ import type { ModelAdapter } from "./types.js";
 export const DEFAULT_COORDINATOR = "anthropic/claude-opus-5-6";
 
 /** Vendors that speak OpenAI's protocol differ only in data, so they need no code. */
-const OPENAI_COMPATIBLE: Record<string, { baseURL: string; keyVariable: string }> = {
+export const OPENAI_COMPATIBLE: Record<string, { baseURL: string; keyVariable: string }> = {
   openai: { baseURL: "https://api.openai.com/v1", keyVariable: "OPENAI_API_KEY" },
   deepseek: { baseURL: "https://api.deepseek.com", keyVariable: "DEEPSEEK_API_KEY" },
   xai: { baseURL: "https://api.x.ai/v1", keyVariable: "XAI_API_KEY" },
@@ -16,6 +16,9 @@ const OPENAI_COMPATIBLE: Record<string, { baseURL: string; keyVariable: string }
   openrouter: { baseURL: "https://openrouter.ai/api/v1", keyVariable: "OPENROUTER_API_KEY" },
 };
 
+/** The part before the first slash. */
+export const providerOf = (model: string) => model.slice(0, Math.max(0, model.indexOf("/")));
+
 /**
  * Creates the adapter for a name such as "deepseek/deepseek-chat". Only the first slash
  * separates, because OpenRouter model names contain slashes too.
@@ -25,8 +28,8 @@ export function createModel(
   options: { baseURL?: string | undefined; env?: NodeJS.ProcessEnv } = {},
 ): ModelAdapter {
   const { baseURL, env = process.env } = options;
-  const slash = name.indexOf("/");
-  const provider = name.slice(0, slash);
+  const provider = providerOf(name);
+  const slash = provider.length;
   const model = name.slice(slash + 1);
   if (slash < 1 || !model) {
     throw new Error(`"${name}" is not a model name. Use <provider>/<model>`);

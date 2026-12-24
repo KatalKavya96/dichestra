@@ -1,11 +1,13 @@
 import { type DockviewApi, DockviewReact, themeLight } from "dockview-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.js";
+import { AccountsPanel } from "./panels/accounts.js";
 import { ApprovalsPanel } from "./panels/approvals.js";
 import { ChatPanel } from "./panels/chat.js";
 import { DiffPanel } from "./panels/diff.js";
 import { MeterPanel } from "./panels/meter.js";
 import { ThreadPanel } from "./panels/thread.js";
+import { TracePanel } from "./panels/trace.js";
 
 const SCHEMA_VERSION = 1;
 const SAVE_DELAY_MS = 500;
@@ -16,9 +18,16 @@ const components = {
   meter: MeterPanel,
   thread: ThreadPanel,
   diff: DiffPanel,
+  trace: TracePanel,
+  accounts: AccountsPanel,
 };
 
-export const FIXED_PANELS = { chat: "Chat", approvals: "Needs you", meter: "Usage" } as const;
+export const FIXED_PANELS = {
+  chat: "Chat",
+  approvals: "Needs you",
+  meter: "Usage",
+  accounts: "Accounts",
+} as const;
 export type FixedPanel = keyof typeof FIXED_PANELS;
 
 let dock: DockviewApi | undefined;
@@ -86,6 +95,21 @@ export function openDiff(runId: string, threadId: string): void {
   open("diff", runId, threadId, `Diff: ${name}`);
 }
 
+/** Along the bottom, because a timeline needs the width. */
+export function openTrace(runId: string): void {
+  const id = `trace:${runId}`;
+  const existing = dock?.getPanel(id);
+  if (existing) {
+    existing.api.setActive();
+    return;
+  }
+  const other = dock?.panels.find((panel) => panel.id.startsWith("trace:"));
+  dock?.addPanel({
+    ...{ id, component: "trace", title: "Trace", params: { runId } },
+    position: other ? { referencePanel: other.id, direction: "within" } : { direction: "below" },
+  });
+}
+
 function open(component: "thread" | "diff", runId: string, threadId: string, title: string): void {
   const id = `${component}:${runId}:${threadId}`;
   const existing = dock?.getPanel(id);
@@ -98,7 +122,9 @@ function besideChat() {
   const place = (referencePanel: string, direction: "within" | "above" | "right") => ({
     position: { referencePanel, direction },
   });
-  const other = dock?.panels.findLast(({ id }) => id !== "chat" && id !== "meter");
+  const other = dock?.panels.findLast(
+    ({ id }) => id !== "chat" && id !== "meter" && !id.startsWith("trace:"),
+  );
   if (other) return place(other.id, "within");
   if (dock?.getPanel("meter")) return place("meter", "above");
   return dock?.getPanel("chat") ? place("chat", "right") : {};

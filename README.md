@@ -2,7 +2,7 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 5 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+**Status: phase 6 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
 approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
 they share a task board, facts and messages. Finished work is checked, reviewed by the other agent and
 merged onto a branch of its own. You decide whether it goes into yours.
@@ -36,6 +36,21 @@ The same works in the terminal, without a browser:
 ```sh
 dichestra goal "Validate input on the signup route, and test it"
 ```
+
+### Look back at a run
+
+"Trace" below a goal shows every step of it: when it started, how long it took, and what went in and
+out. "Replay from the start" plays the run back in all panels. That uses only the log, so it costs
+nothing.
+
+![A trace: two tasks with their tools, checks and review on a time axis, and the output of a failed test run. Sample data.](docs/trace.png)
+
+### See what is left of your plans
+
+"Accounts" in the "Panels" menu has a tab for each vendor in use, with that vendor's own numbers: how
+much of your Claude or ChatGPT plan is used, or what is left of your DeepSeek balance. For what your
+organization spent on the Anthropic or OpenAI API, set `ANTHROPIC_ADMIN_KEY` or `OPENAI_ADMIN_KEY`.
+Agents never get these keys.
 
 ### Tell it how to check your project
 
@@ -138,6 +153,7 @@ only if you say yes at the end. To take the first version of one agent's work in
 cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, sums up
         │    └─ models/     Anthropic and OpenAI-compatible APIs
         ├─ web/             serves the interface in ui/ and streams the log to it
+        ├─ usage/           asks each vendor about your account
         ├─ pipeline/        checks in containers, reviews, one-at-a-time merges
         └─ run.ts ─┬─ worktree.ts         one worktree per agent, same base commit
                    ├─ event-log.ts        append-only record of the run

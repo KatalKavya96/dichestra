@@ -143,30 +143,34 @@ export async function coordinate(options: CoordinateOptions): Promise<Coordinate
         agents: Object.values(agents),
       });
     }
+    const system = systemPrompt(Object.values(agents).map(({ adapter }) => adapter.label));
+    const prompt = redact(openingPrompt(goal, knownFacts(repo, goal), options.earlier ?? []));
+    // The conversation only grows, so this and the entries after it are all the model saw.
+    log.append("coordinator", "instructions", { system, prompt });
     const text = await runLoop({
       model,
-      system: systemPrompt(Object.values(agents).map(({ adapter }) => adapter.label)),
-      prompt: redact(openingPrompt(goal, knownFacts(repo, goal), options.earlier ?? [])),
+      system,
+      prompt,
       tools: [...repoTools(repo, baseCommit), submitPlan],
       maxSteps: MAX_STEPS,
       signal,
-      onResponse(response) {
+      onResponse(response, durationMs) {
         usage.inputTokens += response.usage.inputTokens;
         usage.cachedInputTokens += response.usage.cachedInputTokens;
         usage.outputTokens += response.usage.outputTokens;
-        const { message, stop } = response;
-        log.append("coordinator", "model_call", { stop, usage: response.usage }, message.native);
+        const { message, stop, usage: used } = response;
+        const call = { stop, usage: used, durationMs };
+        log.append("coordinator", "model_call", call, message.native);
         for (const block of message.blocks) {
-          if (block.type === "text") {
-            tell({ type: "message", text: block.text });
-          } else if (block.type === "tool_call" && block.name !== "submit_plan") {
-            const detail = Object.values(block.input ?? {}).join(" ");
-            tell({ type: "tool", name: block.name, detail });
-          }
+          if (block.type === "text") tell({ type: "message", text: block.text });
         }
       },
-      onToolResult(name, content, isError) {
-        log.append("coordinator", "tool_result", { name, content, isError });
+      onToolCall({ id, name, input }) {
+        if (name === "submit_plan") return; // the plan gets entries of its own
+        tell({ type: "tool", id, name, detail: Object.values(input ?? {}).join(" ") });
+      },
+      onToolResult({ id }, output, isError) {
+        tell({ type: "tool_result", id, ok: !isError, output });
       },
     });
     log.append("coordinator", "finished", { status: "done" });

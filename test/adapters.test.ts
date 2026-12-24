@@ -60,14 +60,50 @@ describe("Claude Code events", () => {
   it("reads text and tool calls from one message", () => {
     const content = [
       { type: "text", text: "Editing" },
-      { type: "tool_use", name: "Edit", input: { file_path: "a.ts" } },
+      { type: "tool_use", id: "t1", name: "Edit", input: { file_path: "a.ts" } },
     ];
     expect(claudeCodeAdapter().createParser()({ type: "assistant", message: { content } })).toEqual(
       [
         { type: "message", text: "Editing" },
-        { type: "tool", name: "Edit", detail: "a.ts" },
+        { type: "tool", id: "t1", name: "Edit", detail: "a.ts" },
       ],
     );
+  });
+
+  it("reads what a tool answered, as text or in parts", () => {
+    const content = [
+      { type: "tool_result", tool_use_id: "t1", content: "No such file", is_error: true },
+      { type: "tool_result", tool_use_id: "t2", content: [{ type: "text", text: "hello" }] },
+    ];
+    expect(claudeCodeAdapter().createParser()({ type: "user", message: { content } })).toEqual([
+      { type: "tool_result", id: "t1", ok: false, output: "No such file" },
+      { type: "tool_result", id: "t2", ok: true, output: "hello" },
+    ]);
+  });
+
+  it("reads every plan limit, or the one an older version reports", () => {
+    const parse = claudeCodeAdapter().createParser();
+    // What Claude Code 2.1.358 sends when it is signed in with a plan.
+    const weekly = { utilization: 0.81, resetsAt: 1798542860, status: "allowed_warning" };
+    const session = { utilization: 0.42, resetsAt: 1798142860, status: "allowed" };
+    const older = { ...weekly, rateLimitType: "seven_day" };
+    const info = { ...older, unifiedWindows: { five_hour: session, seven_day: weekly } };
+    const weeklyLimit = {
+      ...{ name: "Weekly limit", usedPercent: 81, resetsAt: "2026-12-29T11:14:20.000Z" },
+    };
+    expect(parse({ type: "rate_limit_event", rate_limit_info: info })).toEqual([
+      {
+        type: "plan_limits",
+        limits: [
+          { name: "5-hour limit", usedPercent: 42, resetsAt: "2026-12-24T20:07:40.000Z" },
+          weeklyLimit,
+        ],
+      },
+    ]);
+    expect(parse({ type: "rate_limit_event", rate_limit_info: older })).toEqual([
+      { type: "plan_limits", limits: [weeklyLimit] },
+    ]);
+    expect(parse({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } })).toEqual([]);
   });
 });
 
@@ -76,6 +112,21 @@ describe("Codex events", () => {
     const parse = codexAdapter().createParser();
     parse({ type: "item.completed", item: { type: "agent_message", text: "All done" } });
     expect(parse(codexTurn)).toMatchObject([{ type: "result", ok: true, text: "All done" }]);
+  });
+
+  it("tells when a tool starts and ends, and never reports a call twice", () => {
+    const parse = codexAdapter().createParser();
+    const command = { id: "i1", type: "command_execution", command: "npm test" };
+    const call = { type: "tool", id: "i1", name: "shell", detail: "npm test" };
+    expect(parse({ type: "item.started", item: command })).toEqual([call]);
+    const done = { ...command, aggregated_output: "1 failed", exit_code: 1, status: "failed" };
+    const result = { type: "tool_result", id: "i1", ok: false, output: "1 failed" };
+    expect(parse({ type: "item.completed", item: done })).toEqual([result]);
+    // Without a start, the end has to stand for both.
+    expect(codexAdapter().createParser()({ type: "item.completed", item: done })).toEqual([
+      call,
+      result,
+    ]);
   });
 
   it("reports a failed turn", () => {

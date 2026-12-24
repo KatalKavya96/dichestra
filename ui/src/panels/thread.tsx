@@ -18,7 +18,16 @@ export interface ThreadParams {
 export function ThreadPanel({ params }: IDockviewPanelProps<ThreadParams>) {
   const { runId, threadId } = params;
   const thread = useStore((state) => state.runs.byId[runId]?.threads[threadId]);
-  if (!thread) return <p className="empty">This run is no longer in the history.</p>;
+  const replaying = useStore((state) => state.replay !== undefined);
+  if (!thread) {
+    return (
+      <p className="empty">
+        {replaying
+          ? "Not part of the replay at this point."
+          : "This run is no longer in the history."}
+      </p>
+    );
+  }
   return (
     <div className="thread">
       <header className="panel-head">

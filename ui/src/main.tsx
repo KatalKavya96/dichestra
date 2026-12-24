@@ -15,7 +15,8 @@ import {
 } from "./dock.js";
 import { waitingForUser } from "./model.js";
 import { Announcer } from "./parts/announcer.js";
-import { connect, useStore } from "./store.js";
+import { ReplayBar } from "./parts/replay-bar.js";
+import { connect, stopReplay, useStore } from "./store.js";
 
 function App() {
   const connection = useStore((state) => state.connection);
@@ -44,6 +45,7 @@ function App() {
     <>
       <TopBar />
       <Problem />
+      <ReplayBar />
       <main className="workspace">
         <Dock />
       </main>
@@ -55,7 +57,7 @@ function App() {
 function TopBar() {
   const project = useStore((state) => state.project);
   const reconnecting = useStore((state) => state.connection === "reconnecting");
-  const waiting = useStore((state) => waitingForUser(state.runs).length > 0);
+  const waiting = useStore((state) => waitingForUser(state.live).length > 0);
   return (
     <header className="topbar">
       <strong>Dichestra</strong>
@@ -67,13 +69,19 @@ function TopBar() {
       )}
       <span className="spacer" />
       {waiting && (
-        <button type="button" className="attention" onClick={() => showPanel("approvals")}>
+        <button type="button" className="attention" onClick={showWaiting}>
           Needs you
         </button>
       )}
       <PanelMenu />
     </header>
   );
+}
+
+/** What waits is in the present, so a replay has to end first. */
+function showWaiting(): void {
+  stopReplay();
+  showPanel("approvals");
 }
 
 function PanelMenu() {

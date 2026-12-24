@@ -109,6 +109,21 @@ it("goes on where a lost connection stopped, without gaps or repeats", async () 
   expect((await read(entries.length, "?boot=old&after=2")).entries).toEqual(entries);
 });
 
+it("streams entries without their bulk, and gives the whole entry when asked", async () => {
+  const { model } = scriptedModel([[["read_file", { path: "app.txt" }]], "It says one."]);
+  const { server } = await startServer(model);
+  const { call, read } = client(server);
+  const { runId } = JSON.parse((await call("POST", "goals", { goal: "Read it" })).text);
+  const { entries } = await read("finished");
+  const result = entries.find(({ type }) => type === "tool_result") as HubEntry;
+  expect(result.data).not.toHaveProperty("output");
+  const full = await call("GET", `runs/${runId}/entry?seq=${result.seq}`);
+  expect(JSON.parse(full.text)).toMatchObject({ data: { ok: true, output: expect.any(String) } });
+  expect(JSON.parse(full.text).data.output).toContain("one");
+  expect((await call("GET", `runs/${runId}/entry?seq=999`)).status).toBe(404);
+  expect((await call("GET", "runs/..%2f..%2f/entry?seq=0")).status).toBe(404);
+});
+
 it("remembers the conversation after a restart", async () => {
   const first = await startServer(scriptedModel(["It uses Express."]).model);
   const before = client(first.server);

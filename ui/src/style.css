@@ -66,6 +66,10 @@ small {
   font-weight: 400;
 }
 
+a {
+  color: var(--accent);
+}
+
 button,
 select,
 textarea {
@@ -638,4 +642,253 @@ summary {
 
 .diff .hunk {
   color: var(--muted);
+}
+
+/* Trace */
+
+.trace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.trace-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.trace-rows {
+  position: relative;
+  flex: 1 1 60%;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.trace-rows li {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.trace-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+}
+
+.trace-toggle {
+  position: absolute;
+  z-index: 1;
+  width: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+button.trace-main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(8rem, 2fr) minmax(6rem, 3fr) 5.5rem;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 12px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+
+.trace-row:hover {
+  background: var(--soft);
+}
+
+.trace-row.selected {
+  background: var(--soft);
+}
+
+.trace-name {
+  overflow: hidden;
+  font-size: 0.87rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-name b {
+  font-weight: 400;
+}
+
+.trace-row.is-actor .trace-name b {
+  font-weight: 600;
+}
+
+.trace-name span {
+  margin-left: 8px;
+  color: var(--muted);
+}
+
+.trace-track {
+  position: relative;
+  height: 100%;
+}
+
+.trace-bar {
+  position: absolute;
+  top: 9px;
+  height: 10px;
+  min-width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.is-actor > .trace-main .trace-bar {
+  top: 12px;
+  height: 4px;
+  opacity: 0.45;
+}
+
+.is-wait > .trace-main .trace-bar {
+  border: 1px dashed var(--muted);
+  background: none;
+}
+
+.failed > .trace-main .trace-bar {
+  background: var(--bad);
+  opacity: 1;
+}
+
+.trace-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--caution);
+}
+
+.trace-time {
+  color: var(--muted);
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.failed > .trace-main .trace-time {
+  color: var(--bad);
+}
+
+.trace-detail {
+  display: grid;
+  flex: 1 1 40%;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px 16px;
+  overflow-y: auto;
+  border-left: 1px solid var(--line);
+}
+
+.trace-detail pre {
+  max-height: 24rem;
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--page);
+  font: 0.83rem / 1.5 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.trace-detail h3 {
+  margin: 0;
+  font-size: 0.87rem;
+  font-weight: 600;
+}
+
+/* Replay */
+
+.replay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 14px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--caution);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.replay input {
+  flex: 1;
+  min-width: 8rem;
+  accent-color: var(--accent);
+}
+
+.replay .elapsed {
+  min-width: 5rem;
+}
+
+/* Accounts */
+
+.accounts {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  height: 100%;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.account-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-tab {
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.account-tab[aria-selected="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.account {
+  display: grid;
+  gap: 14px;
+}
+
+.figure {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+}
+
+.figure strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.figure meter {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 10px;
+}
+
+.figure small {
+  grid-column: 1 / -1;
 }

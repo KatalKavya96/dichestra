@@ -35,16 +35,26 @@ export function codexAdapter(binary = "codex"): AgentAdapter {
 function createCodexParser(): EventParser {
   // Codex sends its final answer and its usage in different events.
   let lastMessage = "";
+  const running = new Set<string>();
 
   return (raw: unknown): AgentEvent[] => {
     const event = asObject(raw);
     switch (event.type) {
       case "thread.started":
         return [{ type: "session", sessionId: asString(event.thread_id) }];
+      case "item.started": {
+        const call = parseCall(asObject(event.item));
+        if (call) running.add(call.id);
+        return call ? [call] : [];
+      }
       case "item.completed": {
         const item = asObject(event.item);
         if (item.type === "agent_message") lastMessage = asString(item.text);
-        return parseItem(item);
+        const call = parseCall(item);
+        if (!call) return parseItem(item);
+        const result = parseResult(call.id, item);
+        // Some calls are only reported once they are done.
+        return running.delete(call.id) ? [result] : [call, result];
       }
       case "turn.completed":
         return [
@@ -78,20 +88,39 @@ function failure(message: string): AgentEvent {
   };
 }
 
+type ToolCall = Extract<AgentEvent, { type: "tool" }>;
+
+function parseCall(item: Record<string, unknown>): ToolCall | undefined {
+  const call = (name: string, detail: string): ToolCall => ({
+    ...{ type: "tool", id: asString(item.id), name, detail },
+  });
+  switch (item.type) {
+    case "command_execution":
+      return call("shell", asString(item.command));
+    case "file_change": {
+      const paths = asArray(item.changes).map((change) => asString(asObject(change).path));
+      return call("edit", paths.join(", "));
+    }
+    case "mcp_tool_call":
+      return call(`${asString(item.server)}.${asString(item.tool)}`, "");
+    default:
+      return undefined;
+  }
+}
+
+function parseResult(id: string, item: Record<string, unknown>): AgentEvent {
+  const answer = asArray(asObject(item.result).content).map((part) =>
+    asString(asObject(part).text),
+  );
+  const output =
+    asString(item.aggregated_output) || asString(asObject(item.error).message) || answer.join("\n");
+  return { type: "tool_result", id, ok: item.status !== "failed", output };
+}
+
 function parseItem(item: Record<string, unknown>): AgentEvent[] {
   switch (item.type) {
     case "agent_message":
       return [{ type: "message", text: asString(item.text) }];
-    case "command_execution":
-      return [{ type: "tool", name: "shell", detail: asString(item.command) }];
-    case "file_change": {
-      const paths = asArray(item.changes).map((change) => asString(asObject(change).path));
-      return [{ type: "tool", name: "edit", detail: paths.join(", ") }];
-    }
-    case "mcp_tool_call":
-      return [
-        { type: "tool", name: `${asString(item.server)}.${asString(item.tool)}`, detail: "" },
-      ];
     case "error":
       return [{ type: "warning", message: asString(item.message) }];
     default:

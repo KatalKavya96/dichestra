@@ -11,10 +11,22 @@ export interface Usage {
   outputTokens: number;
 }
 
+/** How much of a subscription is used up, as the vendor's own program reports it. */
+export interface PlanLimit {
+  /** For people, such as "5-hour limit". */
+  name: string;
+  usedPercent: number;
+  /** When it starts again from zero, as an ISO time. */
+  resetsAt: string | null;
+}
+
 export type AgentEvent =
   | { type: "session"; sessionId: string }
   | { type: "message"; text: string }
-  | { type: "tool"; name: string; detail: string }
+  | { type: "tool"; id: string; name: string; detail: string }
+  /** The end of the tool call with the same `id`. */
+  | { type: "tool_result"; id: string; ok: boolean; output: string }
+  | { type: "plan_limits"; limits: PlanLimit[] }
   | { type: "warning"; message: string }
   | { type: "result"; ok: boolean; text: string; usage: Usage | null; costUsd: number | null };
 

@@ -6,6 +6,9 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { PlanLimit } from "../agents/types.js";
+import { type AccountOptions, accountsFor, type Reading } from "../usage/accounts.js";
+import { AccountReader } from "../usage/reader.js";
 import { excludeStateDir, STATE_DIR } from "../worktree.js";
 import { Hub } from "./hub.js";
 import { ChatSession, RequestError, type SessionOptions } from "./session.js";
@@ -47,6 +50,7 @@ export interface WebServerOptions extends SessionOptions {
   repo: string;
   /** 0 picks a free port. */
   port?: number;
+  accounts: Omit<AccountOptions, "claudeLimits">;
 }
 
 /**
@@ -63,17 +67,23 @@ export class WebServer {
     private readonly options: WebServerOptions,
     private readonly hub: Hub,
     private readonly session: ChatSession,
+    private readonly accounts: AccountReader,
     private readonly pages: Map<string, { type: string; body: Buffer }>,
   ) {
     this.http = createServer((req, res) => void this.handle(req, res));
   }
 
   static async start(options: WebServerOptions): Promise<WebServer> {
-    const { repo, port = 0, ...sessionOptions } = options;
+    const { repo, port = 0, accounts, ...sessionOptions } = options;
     await excludeStateDir(repo);
     const hub = await Hub.open(repo);
     const session = new ChatSession(repo, hub, sessionOptions);
-    const server = new WebServer(options, hub, session, await loadPages());
+    const claudeLimits = (): Reading | undefined => {
+      const entry = hub.latest("plan_limits");
+      return entry && { figures: (entry.data as { limits: PlanLimit[] }).limits, asOf: entry.at };
+    };
+    const reader = new AccountReader(accountsFor({ ...accounts, claudeLimits }));
+    const server = new WebServer(options, hub, session, reader, await loadPages());
     server.http.listen(port, "127.0.0.1");
     await once(server.http, "listening");
     return server;
@@ -173,6 +183,15 @@ export class WebServer {
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(patch);
         return;
       }
+      case "GET runs/entry": {
+        const entry = await this.hub.full(runId, Number(url.searchParams.get("seq")));
+        if (!entry) throw new RequestError(404, "The log no longer has this");
+        send(res, 200, entry);
+        return;
+      }
+      case "GET accounts":
+        send(res, 200, runId ? await this.accounts.read(runId) : this.accounts.list());
+        return;
       case "GET layout": {
         const saved = await readFile(this.layoutFile, "utf8").catch(() => "null");
         res.writeHead(200, { "content-type": "application/json" }).end(saved);

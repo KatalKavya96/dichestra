@@ -29,6 +29,7 @@ export type PipelineEvent =
   | { type: "check"; ok: boolean; command: string; output: string; durationMs: number }
   | { type: "review"; reviewer: string; findings: Finding[] }
   | { type: "conflict"; files: string[] }
+  | { type: "work_started"; kind: ExtraWork["kind"]; agent: string; prompt: string }
   | ({ type: "work_finished" } & Omit<ExtraWork, "thread">)
   | { type: "verdict"; status: Verdict["status"]; reason: string };
 
@@ -341,7 +342,10 @@ export class Pipeline {
       await showCommit(checkout, commit);
       const { findings, outcome } = await review(
         { reviewer, checkout, task, patch, limits, previous },
-        this.agentOptions(`${id}.review`),
+        {
+          ...this.agentOptions(`${id}.review`),
+          onPrompt: (prompt) => this.starting(id, "review", reviewer, prompt),
+        },
       );
       this.count(id, "review", reviewer, outcome);
       this.emit(id, { type: "review", reviewer: reviewer.adapter.label, findings });
@@ -353,6 +357,7 @@ export class Pipeline {
   private async work(change: Change, prompt: string): Promise<string> {
     const { id, author, workspace, kind } = change;
     const { limits } = this.options;
+    this.starting(id, kind, author, prompt);
     const outcome = await runAgent(
       author.adapter,
       { prompt, cwd: workspace, limits, ...(author.model ? { model: author.model } : {}) },
@@ -363,6 +368,10 @@ export class Pipeline {
       throw new Rejected(`${author.adapter.label} could not fix it: ${outcome.text}`);
     }
     return outcome.text;
+  }
+
+  private starting(thread: string, kind: ExtraWork["kind"], { adapter }: Agent, prompt: string) {
+    this.emit(thread, { type: "work_started", kind, agent: adapter.label, prompt });
   }
 
   private count(

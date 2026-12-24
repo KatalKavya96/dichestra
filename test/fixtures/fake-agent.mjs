@@ -6,8 +6,11 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+if (process.argv[2] === "app-server") await serveApp();
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
@@ -44,6 +47,24 @@ if (script.child || script.hang) {
 }
 if (script.hang) setInterval(() => {}, 1000);
 else process.exit(script.exit ?? 0);
+
+/** The part of Codex's app server that tells how much of a plan is used. */
+async function serveApp() {
+  const reply = (id, result) => console.log(JSON.stringify({ id, result }));
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method } = JSON.parse(line);
+    if (method === "initialize") reply(id, { userAgent: "fake" });
+    if (method === "account/rateLimits/read") {
+      console.log(JSON.stringify({ method: "some/notification", params: {} }));
+      const window = (usedPercent, hours) => ({
+        ...{ usedPercent, windowDurationMins: hours * 60, resetsAt: 4102444800 },
+      });
+      const rateLimits = { limitName: null, primary: window(12, 5), secondary: window(34, 168) };
+      reply(id, { rateLimits, rateLimitsByLimitId: null });
+    }
+  }
+  process.exit(0);
+}
 
 function findRole() {
   if (input.includes("`submit_review`")) {
