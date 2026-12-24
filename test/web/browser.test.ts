@@ -1,5 +1,8 @@
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
@@ -140,6 +143,76 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     await shoot(page, "7-accounts");
     expect(await accounts.getByRole("link").getAttribute("href")).toContain("chatgpt.com");
     expect(problems).toEqual([]);
+  });
+
+  it("gives roles to models from a provider that was added in a form", async () => {
+    const api = createServer((_, res) => {
+      const data = [{ id: "small" }, { id: "large", context_length: 128_000 }];
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ object: "list", data }));
+    });
+    api.listen(0, "127.0.0.1");
+    await once(api, "listening");
+    onTestFinished(() => void api.close());
+    const ready = () => scriptedModel([[["report_ready", { word: "ready" }]], "Done"]).model;
+    const { server, repo } = await startServer((name) => ({ ...ready(), id: name }));
+    const { page, problems } = await open(server.url);
+    await page.getByRole("button", { name: "Choose who plans" }).click();
+    const models = page.locator(".models");
+
+    await models.getByText("Add a provider").click();
+    await models.getByLabel("Name", { exact: true }).fill("Lab");
+    const address = `http://127.0.0.1:${(api.address() as AddressInfo).port}/v1`;
+    await models.getByLabel("Address of its API").fill(address);
+    await models.getByRole("button", { name: "Connect and add" }).click();
+    await models.getByText("Lab is in the list above").waitFor();
+    await models.locator("summary", { hasText: "Lab" }).click();
+    await models.getByText("128,000 tokens").waitFor();
+
+    // With a button, with the mouse, and with the keyboard.
+    const plans = models.locator(".role", { hasText: "Plans" });
+    const reviews = models.locator(".role", { hasText: "Reviews" });
+    await models.getByRole("button", { name: "Let small plan" }).click();
+    await plans.getByText("small").waitFor();
+    const grip = models.getByRole("button", { name: "Drag large" });
+    await grip.scrollIntoViewIfNeeded();
+    const from = await grip.boundingBox();
+    if (!from) throw new Error("The grip is not visible");
+    await page.mouse.move(from.x + 5, from.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 40, from.y - 20, { steps: 5 });
+    const to = await reviews.boundingBox();
+    if (!to) throw new Error("The role is not visible");
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+    await models.locator(".role.is-target", { hasText: "Reviews" }).waitFor();
+    await shoot(page, "8-models");
+    await page.mouse.up();
+    await reviews.getByText("large").waitFor();
+
+    // The model first glides back to its place, and nothing else can be dragged until then.
+    await page.locator("[data-dnd-dragging]").waitFor({ state: "detached" });
+    await models.getByRole("button", { name: "Drag Codex" }).press("Enter");
+    const target = models.locator(".role.is-target", { hasText: "Reviews" });
+    for (const key of [...Array(5).fill("ArrowUp"), ...Array(12).fill("ArrowRight")]) {
+      if (await target.count()) break;
+      await page.waitForTimeout(100); // it moves at most once per frame
+      await page.keyboard.press(key);
+    }
+    await target.waitFor();
+    await page.keyboard.press("Enter");
+    await reviews.getByText("Codex").waitFor();
+
+    await models.getByRole("checkbox", { name: "Codex gets tasks" }).click();
+    await models.getByText("Off", { exact: true }).waitFor();
+    await models.getByRole("button", { name: "Let the agents review each other" }).click();
+    await models.getByText("Nobody would review the work of Claude Code").waitFor();
+    const saved = await readFile(path.join(repo, ".dichestra", "team.json"), "utf8");
+    expect(JSON.parse(saved)).toMatchObject({
+      ...{ planner: "lab/small", reviewer: "codex" },
+      agents: { claude: { on: true }, codex: { on: false } },
+    });
+    // The browser itself logs every refused request as an error.
+    expect(problems.filter((text) => !text.includes("409"))).toEqual([]);
   });
 
   it("sends a change request back to the coordinator", async () => {

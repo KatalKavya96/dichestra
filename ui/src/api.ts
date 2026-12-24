@@ -1,4 +1,7 @@
 import type { LogEntry } from "../../src/event-log.js";
+import type { ListedModel } from "../../src/models/types.js";
+import type { NewProvider, ProviderStore } from "../../src/team/provider-store.js";
+import type { Team, TeamChange } from "../../src/team/team.js";
 import type { Account } from "../../src/usage/accounts.js";
 import type { AccountAnswer } from "../../src/usage/reader.js";
 import type { HubEntry, PlanDecision } from "./model.js";
@@ -40,13 +43,24 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
 
 export interface Project {
   name: string;
-  coordinator: string;
-  agents: string[];
-  merge: boolean;
 }
+
+/** Who does what, and which providers there are. */
+export type TeamView = ReturnType<Team["view"]> & {
+  providers: ReturnType<ProviderStore["list"]>;
+};
 
 export const api = {
   project: async (): Promise<Project> => (await request("GET", "project")).json(),
+  team: async (): Promise<TeamView> => (await request("GET", "team")).json(),
+  changeTeam: async (change: TeamChange): Promise<TeamView> =>
+    (await request("POST", "team", change)).json(),
+  addProvider: async (provider: NewProvider, untested: boolean): Promise<TeamView> =>
+    (await request("POST", "providers", { provider, untested })).json(),
+  removeProvider: async (id: string): Promise<TeamView> =>
+    (await request("DELETE", `providers/${id}`)).json(),
+  models: async (providerId: string): Promise<ListedModel[]> =>
+    (await request("GET", `providers/${providerId}/models`)).json(),
   startGoal: (goal: string) => request("POST", "goals", { goal }),
   decidePlan: (runId: string, number: number, decision: PlanDecision) =>
     request("POST", `runs/${runId}/plan`, { number, decision }),

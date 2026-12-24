@@ -2,8 +2,11 @@ import { onTestFinished } from "vitest";
 import { claudeCodeAdapter } from "../../src/agents/claude-code.js";
 import { codexAdapter } from "../../src/agents/codex.js";
 import type { ModelAdapter } from "../../src/models/types.js";
+import { ProviderStore } from "../../src/team/provider-store.js";
+import { Team } from "../../src/team/team.js";
 import { WebServer } from "../../src/web/server.js";
-import { claudeResult, codexTurn, FAKE_AGENT, tempRepo } from "../helpers.js";
+import { excludeStateDir } from "../../src/worktree.js";
+import { claudeResult, codexTurn, FAKE_AGENT, tempDir, tempRepo } from "../helpers.js";
 
 const task = (id: string, agent: string, title: string, script: object) => ({
   ...{ id, agent, title, owns: [`${id}.txt`], done_when: "It works" },
@@ -27,18 +30,25 @@ export const PLAN = {
   ],
 };
 
-export async function startServer(model: ModelAdapter, repo?: string) {
+export async function startServer(
+  model: ModelAdapter | ((name: string) => ModelAdapter | undefined),
+  repo?: string,
+) {
   const cwd = repo ?? (await tempRepo());
+  await excludeStateDir(cwd);
+  const providers = await ProviderStore.open({ directory: await tempDir(), env: {} });
+  const createModel = typeof model === "function" ? model : () => model;
+  const team = await Team.open(cwd, {
+    adapters: { claude: claudeCodeAdapter(FAKE_AGENT), codex: codexAdapter(FAKE_AGENT) },
+    ...{ providers, createModel },
+  });
   const server = await WebServer.start({
     repo: cwd,
-    model,
-    agents: {
-      claude: { adapter: claudeCodeAdapter(FAKE_AGENT) },
-      codex: { adapter: codexAdapter(FAKE_AGENT) },
-    },
+    team,
+    providers,
     limits: { timeoutMs: 10_000 },
     merge: true,
-    accounts: { provider: "test", codexBinary: FAKE_AGENT },
+    accounts: { codexBinary: FAKE_AGENT },
   });
   let closed: Promise<void> | undefined;
   const close = () => {

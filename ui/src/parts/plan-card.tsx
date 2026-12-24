@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../api.js";
+import { api, type TeamView } from "../api.js";
 import type { PlanDecision, Run } from "../model.js";
 import { attempt, useStore } from "../store.js";
 
@@ -14,7 +14,7 @@ export function PlanCard({ run, number }: { run: Run; number: number }) {
   const [changing, setChanging] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
-  const agents = useStore((state) => state.project?.agents);
+  const agents = useStore((state) => state.team?.agents);
   const replaying = useStore((state) => state.replay !== undefined);
   if (!submitted) return null;
   const { plan, decision } = submitted;
@@ -35,7 +35,7 @@ export function PlanCard({ run, number }: { run: Run; number: number }) {
             <details open={waiting}>
               <summary>
                 <span className="task-title">{task.title}</span>
-                <AgentName id={task.agent} labels={agents} />
+                <AgentName id={task.agent} agents={agents} />
               </summary>
               <p className="prose">{task.goal}</p>
               <dl className="facts">
@@ -107,7 +107,6 @@ export function PlanCard({ run, number }: { run: Run; number: number }) {
   );
 }
 
-function AgentName({ id, labels }: { id: string; labels: string[] | undefined }) {
-  const label = labels?.find((name) => name.toLowerCase().startsWith(id)) ?? id;
-  return <span className="agent">{label}</span>;
+function AgentName({ id, agents }: { id: string; agents: TeamView["agents"] | undefined }) {
+  return <span className="agent">{agents?.find((agent) => agent.id === id)?.label ?? id}</span>;
 }

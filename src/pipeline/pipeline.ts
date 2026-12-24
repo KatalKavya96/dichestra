@@ -20,7 +20,7 @@ import {
   snapshot,
 } from "../worktree.js";
 import { type CheckConfig, type CheckResult, loadCheckConfig, runCheck } from "./checks.js";
-import { type Finding, review, section } from "./review.js";
+import { type Finding, nameOf, type Reviewer, review, section } from "./review.js";
 
 /** How often a change goes back to be fixed before it is given up. */
 const MAX_FIXES = 2;
@@ -68,8 +68,10 @@ export interface PipelineOptions {
   repo: string;
   baseCommit: string;
   session: RunSession;
-  /** Reviews and fixes are given to these. Two vendors are needed for a review. */
+  /** Reviews are given to these, unless there is a reviewer. */
   agents: Agent[];
+  /** Reviews everything, except work of its own. */
+  reviewer?: Reviewer | undefined;
   limits: AgentLimits;
   signal?: AbortSignal | undefined;
   onEvent?: ((thread: string, event: AgentEvent | PipelineEvent) => void) | undefined;
@@ -136,8 +138,8 @@ export class Pipeline {
   /** Added to each agent's prompt, so that it knows how its work will be judged. */
   get promptNote(): string {
     return this.config
-      ? `Your change is merged only if \`${this.config.check}\` passes and a review by another agent finds no serious problem.`
-      : "Your change is merged only if a review by another agent finds no serious problem.";
+      ? `Your change is merged only if \`${this.config.check}\` passes and an independent review finds no serious problem.`
+      : "Your change is merged only if an independent review finds no serious problem.";
   }
 
   async merge(threads: ThreadSpec[], report: RunReport): Promise<MergeReport> {
@@ -335,20 +337,20 @@ export class Pipeline {
   ): Promise<Finding[]> {
     const { repo, limits } = this.options;
     const { id, base, task } = change;
-    const reviewer = this.otherThan(change.author.adapter.id);
+    const reviewer = this.reviewerFor(change.author);
     const patch = await git(repo, ["diff", "--no-ext-diff", "--no-color", base, commit]);
     // Its own checkout: what tests leave behind should not confuse the reviewer.
     return this.withCheckout(`${id}.review`, async (checkout) => {
       await showCommit(checkout, commit);
       const { findings, outcome } = await review(
-        { reviewer, checkout, task, patch, limits, previous },
+        { reviewer, checkout, commit, task, patch, limits, previous },
         {
           ...this.agentOptions(`${id}.review`),
-          onPrompt: (prompt) => this.starting(id, "review", reviewer, prompt),
+          onPrompt: (prompt) => this.starting(id, "review", nameOf(reviewer), prompt),
         },
       );
-      this.count(id, "review", reviewer, outcome);
-      this.emit(id, { type: "review", reviewer: reviewer.adapter.label, findings });
+      this.count(id, "review", nameOf(reviewer), outcome);
+      this.emit(id, { type: "review", reviewer: nameOf(reviewer), findings });
       return findings;
     });
   }
@@ -357,32 +359,39 @@ export class Pipeline {
   private async work(change: Change, prompt: string): Promise<string> {
     const { id, author, workspace, kind } = change;
     const { limits } = this.options;
-    this.starting(id, kind, author, prompt);
+    this.starting(id, kind, nameOf(author), prompt);
     const outcome = await runAgent(
       author.adapter,
       { prompt, cwd: workspace, limits, ...(author.model ? { model: author.model } : {}) },
       this.agentOptions(`${id}.${kind}`),
     );
-    this.count(id, kind, author, outcome);
+    this.count(id, kind, nameOf(author), outcome);
     if (outcome.status !== "completed") {
       throw new Rejected(`${author.adapter.label} could not fix it: ${outcome.text}`);
     }
     return outcome.text;
   }
 
-  private starting(thread: string, kind: ExtraWork["kind"], { adapter }: Agent, prompt: string) {
-    this.emit(thread, { type: "work_started", kind, agent: adapter.label, prompt });
+  private starting(thread: string, kind: ExtraWork["kind"], agent: string, prompt: string) {
+    this.emit(thread, { type: "work_started", kind, agent, prompt });
   }
 
   private count(
     thread: string,
     kind: ExtraWork["kind"],
-    { adapter }: Agent,
+    agent: string,
     { status, usage, costUsd }: AgentOutcome,
   ): void {
-    const work = { kind, agent: adapter.label, status, usage, costUsd };
+    const work = { kind, agent, status, usage, costUsd };
     this.extraWork.push({ thread, ...work });
     this.emit(thread, { type: "work_finished", ...work });
+  }
+
+  /** Nobody reviews their own work. */
+  private reviewerFor(author: Agent): Reviewer {
+    const { reviewer } = this.options;
+    const isAuthor = reviewer && "adapter" in reviewer && reviewer.adapter.id === author.adapter.id;
+    return reviewer && !isAuthor ? reviewer : this.otherThan(author.adapter.id);
   }
 
   private otherThan(adapterId: string): Agent {

@@ -43,6 +43,7 @@ export async function hasUncommittedChanges(repo: string): Promise<boolean> {
  * the user's own .gitignore is left alone.
  */
 export async function excludeStateDir(repo: string): Promise<void> {
+  await mkdir(path.join(repo, STATE_DIR), { recursive: true });
   const commonDir = (await git(repo, ["rev-parse", "--git-common-dir"])).trim();
   const file = path.resolve(repo, commonDir, "info", "exclude");
   const current = await readFile(file, "utf8").catch(() => "");

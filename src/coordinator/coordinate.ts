@@ -3,6 +3,7 @@ import type { MemoryEvent } from "../memory/server.js";
 import { MemoryStore } from "../memory/store.js";
 import type { ModelAdapter } from "../models/types.js";
 import { type MergeReport, Pipeline, type PipelineEvent } from "../pipeline/pipeline.js";
+import type { Reviewer } from "../pipeline/review.js";
 import { redact } from "../redact.js";
 import {
   memoryFile,
@@ -13,7 +14,7 @@ import {
   type ThreadSpec,
 } from "../run.js";
 import { excludeStateDir, findRepoRoot, resolveCommit } from "../worktree.js";
-import { runLoop, ToolError } from "./loop.js";
+import { runLoop, ToolError, toolEvents } from "./loop.js";
 import { checkPlan, MAX_TASKS, type Plan, planSchema, taskPrompt } from "./plan.js";
 import { repoTools, tool } from "./repo-tools.js";
 
@@ -40,6 +41,8 @@ export interface CoordinateOptions {
   model: ModelAdapter;
   /** The agents that tasks can be given to, by name. */
   agents: Record<string, Agent>;
+  /** Reviews the work. Without one, the agents review each other's. */
+  reviewer?: Reviewer | undefined;
   limits: AgentLimits;
   baseRef?: string | undefined;
   signal?: AbortSignal | undefined;
@@ -85,6 +88,8 @@ export async function coordinate(options: CoordinateOptions): Promise<Coordinate
     log.append("coordinator", event.type, event);
     onEvent?.("coordinator", event);
   };
+
+  const events = toolEvents(tell);
 
   const submitPlan = tool({
     name: "submit_plan",
@@ -141,6 +146,7 @@ export async function coordinate(options: CoordinateOptions): Promise<Coordinate
       pipeline = await Pipeline.open({
         ...{ repo, baseCommit, session, limits, signal, onEvent },
         agents: Object.values(agents),
+        reviewer: options.reviewer,
       });
     }
     const system = systemPrompt(Object.values(agents).map(({ adapter }) => adapter.label));
@@ -165,12 +171,10 @@ export async function coordinate(options: CoordinateOptions): Promise<Coordinate
           if (block.type === "text") tell({ type: "message", text: block.text });
         }
       },
-      onToolCall({ id, name, input }) {
-        if (name === "submit_plan") return; // the plan gets entries of its own
-        tell({ type: "tool", id, name, detail: Object.values(input ?? {}).join(" ") });
-      },
-      onToolResult({ id }, output, isError) {
-        tell({ type: "tool_result", id, ok: !isError, output });
+      ...events,
+      onToolCall(call) {
+        // The plan gets entries of its own.
+        if (call.name !== "submit_plan") events.onToolCall(call);
       },
     });
     log.append("coordinator", "finished", { status: "done" });

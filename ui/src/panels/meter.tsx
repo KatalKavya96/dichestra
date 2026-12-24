@@ -7,7 +7,6 @@ import { useStore } from "../store.js";
 
 export function MeterPanel() {
   const run = useStore(({ runs }) => runs.byId[runs.order.at(-1) ?? ""]);
-  const coordinator = useStore((state) => state.project?.coordinator);
   if (!run) return <p className="empty">Usage of the current goal shows up here.</p>;
   const rows = Object.values(run.usage);
   return (
@@ -29,7 +28,7 @@ export function MeterPanel() {
           </thead>
           <tbody>
             {rows.map((row) => (
-              <Row key={row.name} row={row} model={coordinator} />
+              <Row key={row.name} row={row} model={run.model} />
             ))}
           </tbody>
         </table>

@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { createModel } from "../../src/models/providers.js";
+import { adapterFor, modelsOf, type Provider } from "../../src/models/providers.js";
 import type { Message, ModelAdapter } from "../../src/models/types.js";
 
 interface Received {
@@ -17,7 +17,7 @@ async function fakeApi(contentType: string, answer: string) {
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
-    received.push({ headers: req.headers, body: JSON.parse(body) });
+    received.push({ headers: req.headers, body: JSON.parse(body || "null") });
     res.writeHead(200, { "content-type": contentType }).end(answer);
   });
   server.listen(0, "127.0.0.1");
@@ -36,6 +36,11 @@ async function twoSteps(model: ModelAdapter) {
   await model.complete({ system: "be brief", messages, tools });
   return first;
 }
+
+const at = (protocol: Provider["protocol"], baseURL: string, keyVariable?: string): Provider => ({
+  ...{ id: "own", name: "Own", protocol, baseURL, keyVariable },
+});
+const env = { OWN_KEY: "k" };
 
 const usage = { inputTokens: 100, cachedInputTokens: 70, outputTokens: 5 };
 const call = { type: "tool_call", id: "c1", name: "add", input: { a: 1 } };
@@ -83,10 +88,7 @@ it("speaks Anthropic's protocol, and returns signed thinking unchanged", async (
   ];
   const stream = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("");
   const { received, baseURL } = await fakeApi("text/event-stream", stream);
-  const model = createModel("anthropic/claude-opus-5-6", {
-    baseURL,
-    env: { DICHESTRA_API_KEY: "k" },
-  });
+  const model = adapterFor(at("anthropic", baseURL, "OWN_KEY"), "claude-opus-5-6", env);
 
   expect(await twoSteps(model)).toMatchObject({
     stop: "tool_calls",
@@ -117,7 +119,7 @@ it("speaks OpenAI's protocol, and returns a vendor's extra fields unchanged", as
     },
   };
   const { received, baseURL } = await fakeApi("application/json", JSON.stringify(answer));
-  const model = createModel("deepseek/some-model", { baseURL, env: { DICHESTRA_API_KEY: "k" } });
+  const model = adapterFor(at("openai", baseURL, "OWN_KEY"), "some-model", env);
 
   expect(await twoSteps(model)).toMatchObject({
     stop: "tool_calls",
@@ -134,12 +136,14 @@ it("speaks OpenAI's protocol, and returns a vendor's extra fields unchanged", as
 });
 
 it("does not send a vendor's key to another address", async () => {
-  vi.stubEnv("ANTHROPIC_API_KEY", "real");
-  vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "real");
+  for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"]) {
+    vi.stubEnv(name, "real");
+  }
+  vi.stubEnv("OPENAI_ORG_ID", "real");
   onTestFinished(() => void vi.unstubAllEnvs());
   const { received, baseURL } = await fakeApi("application/json", "{}");
-  for (const name of ["openai/local", "anthropic/local"]) {
-    const model = createModel(name, { baseURL, env: { OPENAI_API_KEY: "real" } });
+  for (const protocol of ["openai", "anthropic"] as const) {
+    const model = adapterFor(at(protocol, baseURL), "local", process.env);
     // The answer is useless on purpose. Only the request matters here.
     await model.complete({ system: "", messages: [], tools: [] }).catch(() => {});
   }
@@ -147,8 +151,25 @@ it("does not send a vendor's key to another address", async () => {
   expect(JSON.stringify(received.map(({ headers }) => headers))).not.toContain("real");
 });
 
-it("explains a wrong name or a missing key", () => {
-  expect(() => createModel("gpt", { env: {} })).toThrow("<provider>/<model>");
-  expect(() => createModel("nope/x", { env: {} })).toThrow("Known providers");
-  expect(() => createModel("xai/x", { env: {} })).toThrow("XAI_API_KEY");
+it("lists models, with how much they can read where the vendor says so", async () => {
+  const { signal } = new AbortController();
+  const openai = await fakeApi(
+    "application/json",
+    JSON.stringify({
+      object: "list",
+      data: [{ id: "a", context_length: 1000 }, { id: "b", max_model_len: 2000 }, { id: "c" }],
+    }),
+  );
+  expect(await modelsOf(at("openai", openai.baseURL), {}, signal)).toEqual([
+    { id: "a", contextTokens: 1000 },
+    { id: "b", contextTokens: 2000 },
+    { id: "c" },
+  ]);
+  const anthropic = await fakeApi(
+    "application/json",
+    JSON.stringify({ data: [{ id: "d", max_input_tokens: 3000 }], has_more: false }),
+  );
+  expect(await modelsOf(at("anthropic", anthropic.baseURL), {}, signal)).toEqual([
+    { id: "d", contextTokens: 3000 },
+  ]);
 });

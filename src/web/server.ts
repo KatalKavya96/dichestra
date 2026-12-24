@@ -7,6 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { PlanLimit } from "../agents/types.js";
+import { explain } from "../models/explain.js";
+import type { ProviderStore } from "../team/provider-store.js";
+import { teamChange } from "../team/team.js";
 import { type AccountOptions, accountsFor, type Reading } from "../usage/accounts.js";
 import { AccountReader } from "../usage/reader.js";
 import { excludeStateDir, STATE_DIR } from "../worktree.js";
@@ -44,13 +47,15 @@ const planBody = z.strictObject({
     z.strictObject({ type: z.literal("change"), feedback: z.string().trim().min(1).max(20_000) }),
   ]),
 });
+const providerBody = z.strictObject({ provider: z.unknown(), untested: z.boolean().optional() });
 const acceptBody = z.strictObject({ commit: z.string() });
 
 export interface WebServerOptions extends SessionOptions {
   repo: string;
   /** 0 picks a free port. */
   port?: number;
-  accounts: Omit<AccountOptions, "claudeLimits">;
+  providers: ProviderStore;
+  accounts?: Omit<AccountOptions, "claudeLimits" | "providers">;
 }
 
 /**
@@ -74,15 +79,19 @@ export class WebServer {
   }
 
   static async start(options: WebServerOptions): Promise<WebServer> {
-    const { repo, port = 0, accounts, ...sessionOptions } = options;
+    const { repo, port = 0, accounts, providers, team, limits, merge, baseRef } = options;
     await excludeStateDir(repo);
     const hub = await Hub.open(repo);
-    const session = new ChatSession(repo, hub, sessionOptions);
+    const session = new ChatSession(repo, hub, { team, limits, merge: merge ?? false, baseRef });
     const claudeLimits = (): Reading | undefined => {
       const entry = hub.latest("plan_limits");
       return entry && { figures: (entry.data as { limits: PlanLimit[] }).limits, asOf: entry.at };
     };
-    const reader = new AccountReader(accountsFor({ ...accounts, claudeLimits }));
+    const reader = new AccountReader(() => {
+      const known = providers.list().filter(({ id }) => team.providersInUse.includes(id));
+      const inUse = known.map(({ id, name }) => ({ id, name, vendor: providers.isVendor(id) }));
+      return accountsFor({ ...accounts, claudeLimits, providers: inUse });
+    });
     const server = new WebServer(options, hub, session, reader, await loadPages());
     server.http.listen(port, "127.0.0.1");
     await once(server.http, "listening");
@@ -149,18 +158,45 @@ export class WebServer {
 
   private async serveApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const { session } = this;
-    const [, , resource, runId = "", action] = url.pathname.split("/").map(decodeURIComponent);
+    const { team, providers } = this.options;
+    const [, , resource, id = "", action] = url.pathname.split("/").map(decodeURIComponent);
     switch (`${req.method} ${resource}${action ? `/${action}` : ""}`) {
       case "GET project": {
-        const { repo, model, agents, merge } = this.options;
-        send(res, 200, {
-          name: path.basename(repo),
-          coordinator: model.id,
-          agents: Object.values(agents).map(({ adapter }) => adapter.label),
-          merge: merge ?? false,
-        });
+        send(res, 200, { name: path.basename(this.options.repo) });
         return;
       }
+      case "GET team":
+        send(res, 200, this.teamView());
+        return;
+      case "POST team": {
+        const change = await readBody(req, teamChange);
+        await explained(team.change(change));
+        send(res, 200, this.teamView());
+        return;
+      }
+      case "POST providers": {
+        const { provider, untested } = await readBody(req, providerBody);
+        await explained(providers.add(provider, untested));
+        send(res, 200, this.teamView());
+        return;
+      }
+      case "DELETE providers": {
+        if (team.providersInUse.includes(id)) {
+          throw new RequestError(409, "One of its models has a role. Give that to another first");
+        }
+        await providers.remove(id);
+        send(res, 200, this.teamView());
+        return;
+      }
+      case "GET providers/models":
+        send(
+          res,
+          200,
+          await explained(
+            Promise.resolve(id).then((name) => providers.models(providers.get(name))),
+          ),
+        );
+        return;
       case "GET events":
         await this.stream(res, url);
         return;
@@ -169,28 +205,28 @@ export class WebServer {
         return;
       case "POST runs/plan": {
         const { number, decision } = await readBody(req, planBody);
-        session.decidePlan(runId, number, decision);
+        session.decidePlan(id, number, decision);
         break;
       }
       case "POST runs/accept":
-        await session.accept(runId, (await readBody(req, acceptBody)).commit);
+        await session.accept(id, (await readBody(req, acceptBody)).commit);
         break;
       case "POST runs/cancel":
-        session.cancel(runId);
+        session.cancel(id);
         break;
       case "GET runs/diff": {
-        const patch = await session.diff(runId, url.searchParams.get("thread") ?? "");
+        const patch = await session.diff(id, url.searchParams.get("thread") ?? "");
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(patch);
         return;
       }
       case "GET runs/entry": {
-        const entry = await this.hub.full(runId, Number(url.searchParams.get("seq")));
+        const entry = await this.hub.full(id, Number(url.searchParams.get("seq")));
         if (!entry) throw new RequestError(404, "The log no longer has this");
         send(res, 200, entry);
         return;
       }
       case "GET accounts":
-        send(res, 200, runId ? await this.accounts.read(runId) : this.accounts.list());
+        send(res, 200, id ? await this.accounts.read(id) : this.accounts.list());
         return;
       case "GET layout": {
         const saved = await readFile(this.layoutFile, "utf8").catch(() => "null");
@@ -204,6 +240,11 @@ export class WebServer {
         throw new RequestError(404, "No such address");
     }
     res.writeHead(204).end();
+  }
+
+  private teamView() {
+    const { team, providers } = this.options;
+    return { ...team.view(), providers: providers.list() };
   }
 
   private get layoutFile(): string {
@@ -241,6 +282,15 @@ export class WebServer {
       clearInterval(heartbeat);
       res.end();
     }
+  }
+}
+
+/** Whatever goes wrong here is for the user to read, such as a vendor's answer. */
+async function explained<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    throw new RequestError(409, explain(error));
   }
 }
 

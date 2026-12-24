@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AgentEvent } from "../agents/types.js";
 import {
   type Block,
   type Message,
@@ -12,6 +13,18 @@ export interface Tool<Schema extends z.ZodType = z.ZodType> {
   description: string;
   input: Schema;
   run(input: z.output<Schema>): Promise<string> | string;
+}
+
+/** Reports tool calls the way agents do, so that everything downstream treats them alike. */
+export function toolEvents(tell: (event: AgentEvent) => void) {
+  return {
+    onToolCall({ id, name, input }: ToolCall) {
+      tell({ type: "tool", id, name, detail: Object.values(input ?? {}).join(" ") });
+    },
+    onToolResult({ id }: ToolCall, output: string, isError: boolean) {
+      tell({ type: "tool_result", id, ok: !isError, output });
+    },
+  };
 }
 
 /** A failure the model should hear about and can recover from. Anything else ends the loop. */

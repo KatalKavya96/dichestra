@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { Block, Message, ModelAdapter, ModelResponse } from "./types.js";
+import type { Block, ListedModel, Message, ModelAdapter, ModelResponse } from "./types.js";
 
 type BetaMessage = Anthropic.Beta.BetaMessage;
 type BetaMessageParam = Anthropic.Beta.BetaMessageParam;
@@ -7,17 +7,28 @@ type BetaMessageParam = Anthropic.Beta.BetaMessageParam;
 /** Models that can hand a declined request to another Claude model on the server. */
 const HAS_FALLBACK = /^claude-(fable-5-[12]|opus-5(-[56])?|sonnet-5-[56])$/;
 
-export interface AnthropicOptions {
-  model: string;
+interface Access {
   apiKey?: string | undefined;
   baseURL?: string | undefined;
 }
 
-export function anthropicAdapter({ model, apiKey, baseURL }: AnthropicOptions): ModelAdapter {
-  // Without a key the SDK looks for ANTHROPIC_API_KEY or an `ant auth login` profile.
-  const client = new Anthropic({ ...(apiKey ? { apiKey } : {}), ...(baseURL ? { baseURL } : {}) });
+// Without a key the SDK looks for ANTHROPIC_API_KEY or an `ant auth login` profile.
+const connect = ({ apiKey, baseURL }: Access) =>
+  new Anthropic({ ...(apiKey ? { apiKey } : {}), ...(baseURL ? { baseURL } : {}) });
+
+export async function anthropicModels(access: Access, signal: AbortSignal): Promise<ListedModel[]> {
+  const models: ListedModel[] = [];
+  for await (const { id, max_input_tokens } of connect(access).models.list({}, { signal })) {
+    models.push({ id, ...(max_input_tokens ? { contextTokens: max_input_tokens } : {}) });
+  }
+  return models;
+}
+
+export function anthropicAdapter(options: Access & { id: string; model: string }): ModelAdapter {
+  const { id, model } = options;
+  const client = connect(options);
   return {
-    id: `anthropic/${model}`,
+    id,
     async complete({ system, messages, tools, signal }) {
       const response = await client.beta.messages
         .stream(

@@ -1,10 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type AgentOutcome, type RunAgentOptions, runAgent } from "../agents/process.js";
-import type { Agent, AgentLimits } from "../agents/types.js";
+import type { Agent, AgentLimits, Usage } from "../agents/types.js";
+import { runLoop, toolEvents } from "../coordinator/loop.js";
+import { repoTools, tool } from "../coordinator/repo-tools.js";
 import { McpHttpServer } from "../mcp-http.js";
+import type { ModelAdapter } from "../models/types.js";
+import { redact } from "../redact.js";
 
 const MAX_PATCH_CHARS = 200_000;
+/** What a model may read besides the change. Many can take no more than this in total. */
+const READING_BUDGET = 200_000;
+const MAX_STEPS = 30;
 
 const findingSchema = z.object({
   severity: z
@@ -23,10 +30,26 @@ const findingSchema = z.object({
 
 export type Finding = z.infer<typeof findingSchema>;
 
+const reviewSchema = z.object({ findings: z.array(findingSchema).max(30) });
+const SUBMIT = {
+  name: "submit_review",
+  description:
+    "Submit your review. An empty list approves the change. Calling it again replaces your review.",
+};
+const RECEIVED = "Review received. You are finished.";
+
+/** An agent, or a model that has no program of its own and gets a few tools from us. */
+export type Reviewer = Agent | { api: ModelAdapter };
+
+export const nameOf = (reviewer: Reviewer) =>
+  "api" in reviewer ? reviewer.api.id : reviewer.adapter.label;
+
 export interface ReviewRequest {
-  reviewer: Agent;
+  reviewer: Reviewer;
   /** A checkout with the change applied. */
   checkout: string;
+  /** The commit that is checked out. */
+  commit: string;
   task: string;
   patch: string;
   limits: AgentLimits;
@@ -39,34 +62,40 @@ export interface Review {
   outcome: AgentOutcome;
 }
 
+type ReviewOptions = RunAgentOptions & { onPrompt: (prompt: string) => void };
+
 /**
- * Asks an agent to review a change. Throws if it does not deliver a review, because
+ * Asks someone to review a change. Throws if it does not deliver a review, because
  * silence must not count as approval.
  */
-export async function review(
-  request: ReviewRequest,
-  options: RunAgentOptions & { onPrompt: (prompt: string) => void },
-): Promise<Review> {
-  const { reviewer, checkout, patch, limits } = request;
+export async function review(request: ReviewRequest, options: ReviewOptions): Promise<Review> {
+  const { reviewer, patch } = request;
   if (patch.length > MAX_PATCH_CHARS) {
     throw new Error(`The change is too large to review (${patch.length} characters)`);
   }
 
+  return "api" in reviewer
+    ? reviewWithModel(reviewer.api, request, options)
+    : reviewWithAgent(reviewer, request, options);
+}
+
+async function reviewWithAgent(
+  reviewer: Agent,
+  request: ReviewRequest,
+  options: ReviewOptions,
+): Promise<Review> {
+  const { checkout, limits } = request;
   const prompt = reviewPrompt(request);
   options.onPrompt(prompt);
   let findings: Finding[] | undefined;
   const server = await McpHttpServer.start(["reviewer"], () => {
-    const mcp = new McpServer({ name: "dichestra", version: "0.6.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.7.0" });
     mcp.registerTool(
-      "submit_review",
-      {
-        description:
-          "Submit your review. An empty list approves the change. Calling it again replaces your review.",
-        inputSchema: { findings: z.array(findingSchema).max(30) },
-      },
+      SUBMIT.name,
+      { description: SUBMIT.description, inputSchema: reviewSchema.shape },
       (input) => {
         findings = input.findings;
-        return { content: [{ type: "text", text: "Review received. You are finished." }] };
+        return { content: [{ type: "text", text: RECEIVED }] };
       },
     );
     return mcp;
@@ -92,6 +121,52 @@ export async function review(
   } finally {
     await server.close();
   }
+}
+
+/** The model sees what the coordinator would: committed files, with secrets taken out. */
+async function reviewWithModel(
+  model: ModelAdapter,
+  request: ReviewRequest,
+  { signal, onEvent, onPrompt }: ReviewOptions,
+): Promise<Review> {
+  const { checkout, commit, limits } = request;
+  const prompt = redact(reviewPrompt(request));
+  onPrompt(prompt);
+  const startedAt = Date.now();
+  const usage: Usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
+  let findings: Finding[] | undefined;
+  const submit = tool({
+    ...SUBMIT,
+    input: reviewSchema,
+    run(input) {
+      findings = input.findings;
+      return RECEIVED;
+    },
+  });
+  const timeout = AbortSignal.timeout(limits.timeoutMs);
+  const text = await runLoop({
+    model,
+    system: "You review changes to a code base, made by other people's coding agents.",
+    prompt,
+    tools: [...repoTools(checkout, commit, READING_BUDGET), submit],
+    maxSteps: MAX_STEPS,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    onResponse({ usage: used }) {
+      usage.inputTokens += used.inputTokens;
+      usage.cachedInputTokens += used.cachedInputTokens;
+      usage.outputTokens += used.outputTokens;
+    },
+    ...toolEvents((event) => onEvent?.(event, undefined)),
+  }).catch((error: unknown) => {
+    // It may fail after the review, which is then still a review.
+    if (findings && !signal?.aborted) return "";
+    if (timeout.aborted) throw new Error(`${model.id} took too long to review it`);
+    throw error;
+  });
+  if (!findings) throw new Error(`${model.id} did not deliver a review: it submitted nothing`);
+  const durationMs = Date.now() - startedAt;
+  const outcome = { status: "completed", text, usage, costUsd: null, durationMs, stderr: "" };
+  return { findings, outcome: outcome as AgentOutcome };
 }
 
 function reviewPrompt({ task, patch, previous }: ReviewRequest): string {

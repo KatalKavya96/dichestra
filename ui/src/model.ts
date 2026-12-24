@@ -77,6 +77,8 @@ export interface Run {
   id: string;
   /** Null for a run started with `dichestra run`. */
   goal: string | null;
+  /** The model that plans. */
+  model?: string;
   startedAt: string;
   endedAt?: string;
   status: RunStatus;
@@ -151,7 +153,7 @@ function applyToRun(
 ): void {
   switch (type) {
     case "goal":
-      run.goal = (data as { goal: string }).goal;
+      ({ goal: run.goal, model: run.model } = data as { goal: string; model: string });
       run.status = "planning";
       break;
     case "message":

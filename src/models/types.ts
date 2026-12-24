@@ -42,6 +42,14 @@ export interface ModelAdapter {
   complete(request: ModelRequest): Promise<ModelResponse>;
 }
 
+/** A model that a provider offers. */
+export interface ListedModel {
+  /** The provider's own name for it. */
+  id: string;
+  /** How much it can read at once, if the provider says so. */
+  contextTokens?: number;
+}
+
 export function textOf(message: Message): string {
   return message.blocks
     .flatMap((block) => (block.type === "text" ? [block.text] : []))

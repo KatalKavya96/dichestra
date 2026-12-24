@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import type { PlanLimit } from "../agents/types.js";
 import { asArray, asNumber, asObject, asString } from "../json.js";
-import { OPENAI_COMPATIBLE } from "../models/providers.js";
+import { BUILT_IN, keyOf } from "../models/providers.js";
 import { readCodexLimits } from "./codex-limits.js";
 
 /** One number the way the vendor counts it. */
@@ -28,10 +28,13 @@ export interface Account {
 }
 
 export interface AccountOptions {
-  /** The coordinator's provider, such as "anthropic". */
-  provider: string;
-  /** Set if its API is at another address. The vendor then knows nothing about it. */
-  customAddress?: boolean;
+  /** The providers whose models are in use. */
+  providers: {
+    id: string;
+    name: string;
+    /** False for the user's own addresses, which no vendor can tell us about. */
+    vendor: boolean;
+  }[];
   codexBinary?: string | undefined;
   /** The limits Claude Code reported most recently, if it ever did. */
   claudeLimits: () => Reading | undefined;
@@ -51,15 +54,15 @@ const PAGES: Record<string, { name: string; page: string }> = {
 
 /** The products in use, each with the one official way it has to say what was used. */
 export function accountsFor(options: AccountOptions): Account[] {
-  const { provider, customAddress, codexBinary, claudeLimits, env = process.env } = options;
-  const known = PAGES[provider];
-  const coordinator: Account =
-    known && !customAddress
-      ? { id: provider, ...known, read: vendorReader(provider, env, options.addresses ?? {}) }
-      : {
-          ...{ id: provider, name: "Coordinator" },
-          read: () => unavailable("It runs at an address of your own, so no vendor counts its use"),
-        };
+  const { providers, codexBinary, claudeLimits, env = process.env } = options;
+  const apis = providers.map(({ id, name, vendor }): Account => {
+    const known = PAGES[id];
+    if (known && vendor) {
+      return { id, ...known, read: vendorReader(id, env, options.addresses ?? {}) };
+    }
+    const read = () => unavailable("You added this provider, and we only know how to ask others");
+    return { id, name, read };
+  });
   return [
     {
       ...{ id: "claude-code", name: "Claude Code", page: "https://claude.ai/settings/usage" },
@@ -75,7 +78,7 @@ export function accountsFor(options: AccountOptions): Account[] {
       ...{ id: "codex", name: "Codex", page: "https://chatgpt.com/settings/usage" },
       read: (signal) => readCodexLimits(codexBinary, signal),
     },
-    coordinator,
+    ...apis,
   ];
 }
 
@@ -88,7 +91,7 @@ function vendorReader(
   env: NodeJS.ProcessEnv,
   addresses: Record<string, string>,
 ): Account["read"] {
-  const vendor = OPENAI_COMPATIBLE[provider];
+  const vendor = BUILT_IN.find(({ id }) => id === provider);
   const address = addresses[provider];
   switch (provider) {
     case "anthropic": {
@@ -104,7 +107,7 @@ function vendorReader(
     case "deepseek":
     case "openrouter": {
       const base = address ?? vendor?.baseURL;
-      const key = env.DICHESTRA_API_KEY ?? env[vendor?.keyVariable ?? ""];
+      const key = vendor && keyOf(vendor, env);
       return async (signal) => {
         const get = async (path: string) => {
           const headers = { authorization: `Bearer ${key}` };

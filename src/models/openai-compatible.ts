@@ -1,6 +1,8 @@
 import OpenAI from "openai";
+import { asNumber, asObject } from "../json.js";
 import {
   type Block,
+  type ListedModel,
   type Message,
   type ModelAdapter,
   type ModelResponse,
@@ -9,19 +11,41 @@ import {
 
 type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 
-export interface OpenAICompatibleOptions {
-  provider: string;
-  model: string;
-  baseURL: string;
-  apiKey: string;
+interface Access {
+  apiKey?: string | undefined;
+  baseURL?: string | undefined;
+}
+
+// Everything is given, so that no OPENAI_ variable changes where a key goes or adds to it.
+const connect = ({ apiKey = "none", baseURL = "" }: Access) =>
+  new OpenAI({ apiKey, baseURL, organization: null, project: null });
+
+export async function openAICompatibleModels(
+  access: Access,
+  signal: AbortSignal,
+): Promise<ListedModel[]> {
+  const models: ListedModel[] = [];
+  for await (const listed of connect(access).models.list({ signal })) {
+    const contextTokens = contextOf(listed);
+    models.push({ id: listed.id, ...(contextTokens ? { contextTokens } : {}) });
+  }
+  return models;
+}
+
+/** OpenAI does not say how much a model can read. Others do, each under a name of its own. */
+function contextOf(listed: unknown): number {
+  const { context_length, context_window, max_model_len } = asObject(listed);
+  return asNumber(context_length) || asNumber(context_window) || asNumber(max_model_len);
 }
 
 /** Works with any vendor that copies OpenAI's Chat Completions API, which most do. */
-export function openAICompatibleAdapter(options: OpenAICompatibleOptions): ModelAdapter {
-  const { provider, model, baseURL, apiKey } = options;
-  const client = new OpenAI({ baseURL, apiKey });
+export function openAICompatibleAdapter(
+  options: Access & { id: string; model: string },
+): ModelAdapter {
+  const { id, model } = options;
+  const client = connect(options);
   return {
-    id: `${provider}/${model}`,
+    id,
     async complete({ system, messages, tools, signal }) {
       const response = await client.chat.completions.create(
         {
