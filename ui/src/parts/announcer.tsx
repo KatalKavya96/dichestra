@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
-import type { Runs } from "../model.js";
+import { type Runs, waitingForUser } from "../model.js";
 import { useStore } from "../store.js";
 import { statusText } from "./status.js";
+
+const NEEDS_YOU = {
+  plan: "A plan is waiting for your approval",
+  result: "Finished work is waiting for you to merge it",
+};
 
 /** Tells screen readers about changes of status. The stream itself would be far too much. */
 export function Announcer() {
@@ -41,8 +46,7 @@ function changes(before: Runs, after: Runs) {
     return [`${thread.id}: ${statusText(thread.status)}`];
   });
   if (run.status !== old.status) lines.push(statusText(run.status));
-  const needsYou = run.status === "awaiting_plan" && old.status !== "awaiting_plan";
-  return needsYou
-    ? { polite: "", urgent: "A plan is waiting for your approval" }
-    : { polite: lines.join(". "), urgent: "" };
+  const kind = waitingForUser(after)[0]?.kind;
+  const urgent = kind && kind !== waitingForUser(before)[0]?.kind ? NEEDS_YOU[kind] : "";
+  return { polite: lines.join(". "), urgent };
 }

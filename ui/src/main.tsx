@@ -3,19 +3,12 @@ import "./style.css";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api.js";
-import {
-  actOnPanel,
-  Dock,
-  FIXED_PANELS,
-  type FixedPanel,
-  PANEL_ACTIONS,
-  type PanelAction,
-  resetLayout,
-  showPanel,
-} from "./dock.js";
+import { Dock, onDockKey, showPanel } from "./dock.js";
 import { waitingForUser } from "./model.js";
 import { Announcer } from "./parts/announcer.js";
+import { PanelMenu } from "./parts/panel-menu.js";
 import { ReplayBar } from "./parts/replay-bar.js";
+import { UndoToast } from "./parts/undo.js";
 import { connect, stopReplay, useStore } from "./store.js";
 
 function App() {
@@ -53,6 +46,7 @@ function App() {
       <main className="workspace">
         <Dock />
       </main>
+      <UndoToast />
       <Announcer />
     </>
   );
@@ -88,39 +82,6 @@ function showWaiting(): void {
   showPanel("approvals");
 }
 
-function PanelMenu() {
-  return (
-    <select
-      aria-label="Panels"
-      value=""
-      onChange={({ target }) => {
-        if (target.value === "reset") resetLayout();
-        else if (target.value in PANEL_ACTIONS) actOnPanel(target.value as PanelAction);
-        else showPanel(target.value as FixedPanel);
-      }}
-    >
-      <option value="" disabled>
-        Panels
-      </option>
-      <optgroup label="Show">
-        {Object.entries(FIXED_PANELS).map(([id, name]) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label="Current panel">
-        {Object.entries(PANEL_ACTIONS).map(([id, name]) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </optgroup>
-      <option value="reset">Reset the layout</option>
-    </select>
-  );
-}
-
 function Problem() {
   const problem = useStore((state) => state.problem);
   if (!problem) return null;
@@ -133,6 +94,8 @@ function Problem() {
     </div>
   );
 }
+
+addEventListener("keydown", onDockKey);
 
 connect();
 const root = document.getElementById("root");

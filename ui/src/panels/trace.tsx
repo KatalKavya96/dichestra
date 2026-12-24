@@ -222,13 +222,13 @@ function EntryView({ entry: { data, raw } }: { entry: LogEntry }) {
       {fields.map(([key, value]) => (
         <div key={key}>
           <h3>{FIELD_NAMES[key] ?? title(key)}</h3>
-          <pre>{shorten(value)}</pre>
+          <Output text={shorten(value)} />
         </div>
       ))}
       {raw !== undefined && (
         <details>
           <summary className="quiet">As the vendor sent it</summary>
-          <pre>{shorten(raw)}</pre>
+          <Output text={shorten(raw)} />
         </details>
       )}
     </>
@@ -242,4 +242,10 @@ const title = (key: string) =>
 function shorten(value: unknown): string {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n[The log has the rest]` : text;
+}
+
+/** Can be scrolled, so the keyboard has to be able to reach it. */
+function Output({ text }: { text: string }) {
+  // biome-ignore lint/a11y/noNoninteractiveTabindex: see above
+  return <pre tabIndex={0}>{text}</pre>;
 }

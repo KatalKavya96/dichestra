@@ -89,7 +89,7 @@ async function reviewWithAgent(
   options.onPrompt(prompt);
   let findings: Finding[] | undefined;
   const server = await McpHttpServer.start(["reviewer"], () => {
-    const mcp = new McpServer({ name: "dichestra", version: "0.7.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.8.0" });
     mcp.registerTool(
       SUBMIT.name,
       { description: SUBMIT.description, inputSchema: reviewSchema.shape },

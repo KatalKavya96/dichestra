@@ -6,6 +6,7 @@ import { type ChatItem, hasEnded, type Run } from "../model.js";
 import { describe } from "../parts/describe.js";
 import { PlanCard } from "../parts/plan-card.js";
 import { count, ResultCard } from "../parts/result-card.js";
+import { useFollow } from "../parts/scroll.js";
 import { Status } from "../parts/status.js";
 import { attempt, useStore } from "../store.js";
 
@@ -14,29 +15,19 @@ export function ChatPanel() {
   const live = useStore((state) => state.connection !== "connecting");
   const replaying = useStore((state) => state.replay !== undefined);
   const scroller = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
+  const { follow, onScroll } = useFollow(scroller);
 
-  // Stay at the bottom as things are added, unless the user has scrolled up to read.
   useEffect(() => {
-    const element = scroller.current;
-    const content = element?.firstElementChild;
-    if (!element || !content) return;
-    const observer = new ResizeObserver(() => {
-      if (following.current) element.scrollTop = element.scrollHeight;
-    });
+    const content = scroller.current?.firstElementChild;
+    if (!content) return;
+    const observer = new ResizeObserver(follow);
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+  }, [follow]);
 
   return (
     <div className="chat">
-      <div
-        className="chat-scroll"
-        ref={scroller}
-        onScroll={({ currentTarget: { scrollTop, scrollHeight, clientHeight } }) => {
-          following.current = scrollHeight - scrollTop - clientHeight < 60;
-        }}
-      >
+      <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-content">
           {live && order.length === 0 && <Welcome />}
           {order.map((id) => (
@@ -166,7 +157,8 @@ function ThreadCard({ runId, threadId }: { runId: string; threadId: string }) {
 }
 
 function Composer() {
-  const [text, setText] = useState("");
+  const text = useStore((state) => state.draft);
+  const setText = (draft: string) => useStore.setState({ draft });
   const [busy, setBusy] = useState(false);
   const active = useStore(({ live }) => {
     const run = live.byId[live.order.at(-1) ?? ""];

@@ -195,7 +195,7 @@ function AgentRow({ agent, assign }: { agent: TeamView["agents"][number]; assign
         type="button"
         className="link small"
         onClick={() => assign(REVIEWS, { reviewer: id })}
-        aria-label={`Let ${label} review`}
+        aria-label={`Let it review: ${label}`}
       >
         Let it review
       </button>

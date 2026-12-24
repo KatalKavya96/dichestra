@@ -53,7 +53,8 @@ function FileDiff({ file, open }: { file: DiffFile; open: boolean }) {
         <span className="added">+{file.added}</span>
         <span className="removed">−{file.removed}</span>
       </summary>
-      <div className="diff-lines">
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: lets the keyboard scroll long lines */}
+      <section className="diff-lines" aria-label={`Changes in ${file.path}`} tabIndex={0}>
         <table>
           <tbody>
             {lines.map((line, index) => (
@@ -68,7 +69,7 @@ function FileDiff({ file, open }: { file: DiffFile; open: boolean }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </section>
       {lines.length < shown.length && (
         <button type="button" className="link" onClick={() => setAll(true)}>
           Show {count(shown.length - lines.length, "more line")}
