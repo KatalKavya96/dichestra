@@ -24,11 +24,19 @@ export interface AgentLimits {
   maxTurns?: number;
 }
 
+/** An MCP server to attach to the agent. */
+export interface McpServerRef {
+  name: string;
+  url: string;
+  token: string;
+}
+
 export interface AgentJob {
   prompt: string;
   cwd: string;
   limits: AgentLimits;
   model?: string;
+  mcp?: McpServerRef;
 }
 
 export interface AgentCapabilities {
@@ -39,6 +47,8 @@ export interface AgentCapabilities {
 export interface CommandSpec {
   command: string;
   args: string[];
+  /** Added to the environment. Secrets go here, because arguments show up in `ps`. */
+  env?: Record<string, string>;
 }
 
 /** Turns one vendor's JSON events into ours. Holds state, so create one per run. */

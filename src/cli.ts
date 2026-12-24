@@ -1,15 +1,22 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { claudeCodeAdapter } from "./agents/claude-code.js";
 import { codexAdapter } from "./agents/codex.js";
 import type { AgentEvent, AgentLimits } from "./agents/types.js";
-import { type RunReport, run, type ThreadReport, type ThreadSpec } from "./run.js";
+import type { MemoryEvent } from "./memory/server.js";
+import { MemoryStore } from "./memory/store.js";
+import { memoryFile, type RunReport, run, type ThreadReport, type ThreadSpec } from "./run.js";
+import { findRepoRoot } from "./worktree.js";
 
 const HELP = `Run Claude Code and Codex side by side on the current repository.
 
 Usage:
   dichestra run --claude "<task>" --codex "<task>"   split: each agent gets its own task
+                                                     and they share memory
   dichestra run --both "<task>"                      compete: both get the same task
+                                                     and work independently
+  dichestra facts [query]                            show what the project remembers
 
 Options:
   --timeout <minutes>       stop an agent after this long (default 15)
@@ -39,6 +46,10 @@ async function main(): Promise<number> {
   });
   if (values.help) {
     process.stdout.write(HELP);
+    return 0;
+  }
+  if (positionals[0] === "facts") {
+    await printFacts(positionals.slice(1).join(" "));
     return 0;
   }
   if (positionals.length !== 1 || positionals[0] !== "run") {
@@ -86,6 +97,7 @@ async function main(): Promise<number> {
     cwd: process.cwd(),
     threads,
     limits,
+    shareMemory: values.both === undefined,
     signal: controller.signal,
     onEvent: printEvent,
     ...(values.base ? { baseRef: values.base } : {}),
@@ -102,12 +114,12 @@ function positive(flag: string, value: string): number {
   return number;
 }
 
-function printEvent(thread: string, event: AgentEvent): void {
+function printEvent(thread: string, event: AgentEvent | MemoryEvent): void {
   const line = describe(event);
   if (line) process.stdout.write(`[${thread}] ${line}\n`);
 }
 
-function describe(event: AgentEvent): string {
+function describe(event: AgentEvent | MemoryEvent): string {
   switch (event.type) {
     case "message":
       return firstLine(event.text);
@@ -115,6 +127,12 @@ function describe(event: AgentEvent): string {
       return firstLine(`${event.name} ${event.detail}`);
     case "warning":
       return `warning: ${firstLine(event.message)}`;
+    case "task_updated":
+      return `task ${event.task.id} is ${event.task.status}`;
+    case "fact_added":
+      return firstLine(`fact ${event.fact.id}: ${event.fact.content}`);
+    case "message_sent":
+      return firstLine(`to ${event.to}: ${event.message.summary}`);
     default:
       return "";
   }
@@ -123,6 +141,21 @@ function describe(event: AgentEvent): string {
 function firstLine(text: string): string {
   const line = text.trim().split("\n")[0] ?? "";
   return line.length > 120 ? `${line.slice(0, 117)}...` : line;
+}
+
+async function printFacts(query: string): Promise<void> {
+  const file = memoryFile(await findRepoRoot(process.cwd()));
+  if (!existsSync(file)) {
+    process.stdout.write("Nothing remembered yet.\n");
+    return;
+  }
+  const store = new MemoryStore(file);
+  const facts = store.searchFacts(query, 50);
+  store.close();
+  for (const { id, content, source, author, runId } of facts) {
+    process.stdout.write(`${id}. ${content}\n   ${source} (${author}, run ${runId})\n`);
+  }
+  if (facts.length === 0) process.stdout.write("No matching facts.\n");
 }
 
 function printReport(report: RunReport): void {
@@ -148,6 +181,9 @@ function threadLines(thread: ThreadReport): string[] {
     lines.push(`  Tokens:   ${inputTokens} in (${cachedInputTokens} cached), ${outputTokens} out`);
   } else {
     lines.push("  Tokens:   not reported");
+  }
+  if (thread.unreadMessages > 0) {
+    lines.push(`  Unread:   ${thread.unreadMessages} message(s) arrived after it last checked`);
   }
   lines.push(
     `  Cost:     ${thread.costUsd === null ? "not reported" : `$${thread.costUsd.toFixed(4)} (agent's own estimate)`}`,

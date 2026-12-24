@@ -18,6 +18,25 @@ describe("commands", () => {
   });
 });
 
+describe("attaching memory", () => {
+  it("keeps the token out of the arguments, where any user could see it", () => {
+    const mcp = { name: "dichestra", url: "http://127.0.0.1:1/mcp", token: "s3cret" };
+    for (const adapter of [claudeCodeAdapter(), codexAdapter()]) {
+      const { args, env } = adapter.command({ ...job, mcp });
+      expect(args.join(" ")).toContain(mcp.url);
+      expect(args.join(" ")).not.toContain("s3cret");
+      expect(env).toEqual({ DICHESTRA_TOKEN: "s3cret" });
+    }
+  });
+});
+
+it("loads the memory tools up front in Claude Code", () => {
+  const mcp = { name: "dichestra", url: "http://127.0.0.1:1/mcp", token: "t" };
+  const { args } = claudeCodeAdapter().command({ ...job, mcp });
+  const config = JSON.parse(args[args.indexOf("--mcp-config") + 1] ?? "");
+  expect(config.mcpServers.dichestra.alwaysLoad).toBe(true);
+});
+
 describe("usage", () => {
   it("means the same thing for both vendors", () => {
     // The same call: 100 input tokens, 70 of them cached. Claude reports the parts,

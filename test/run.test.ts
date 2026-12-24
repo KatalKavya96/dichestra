@@ -93,6 +93,66 @@ it("logs every event in order, with the vendor's original", async () => {
   expect(entries[2]?.raw).toEqual(claudeResult());
 });
 
+it("lets one agent use what the other shared, and keeps it for the next run", async () => {
+  const cwd = await tempRepo();
+  const fact = { content: "The login route is POST /session", source: "src/login.ts" };
+  const share = [
+    ["fact_add", fact],
+    ["message_send", { to: "codex", kind: "fyi", summary: "Route is settled" }],
+  ];
+  const receive = [
+    ["message_read", { wait_seconds: 10 }],
+    ["fact_search", { query: "login route" }],
+  ];
+  const events: string[] = [];
+  const report = await run({
+    cwd,
+    limits,
+    shareMemory: true,
+    threads: [
+      thread("claude", { mcp: share, emit: [claudeResult()] }),
+      thread("codex", { mcp: receive, emit: [codexTurn] }),
+    ],
+    onEvent: (id, event) => events.push(`${id} ${event.type}`),
+  });
+  expect(report.threads).toMatchObject([
+    { status: "completed", unreadMessages: 0 },
+    { status: "completed", unreadMessages: 0 },
+  ]);
+  const answers = await readFile(
+    path.join(report.threads[1]?.worktree.path ?? "", "answers.json"),
+    "utf8",
+  );
+  expect(JSON.parse(answers)).toMatchObject([
+    { messages: [{ from: "claude", summary: "Route is settled" }] },
+    { facts: [{ author: "claude", ...fact }] },
+  ]);
+  expect(events).toEqual(expect.arrayContaining(["claude fact_added", "claude message_sent"]));
+
+  // The next run is told about the fact without asking.
+  const prompt = JSON.stringify({ emit: [claudeResult({ result: "login" })] });
+  const next = await run({
+    cwd,
+    limits,
+    shareMemory: true,
+    threads: [{ ...thread("claude", {}), prompt }],
+  });
+  expect(await readFile(next.logFile, "utf8")).toContain(fact.content);
+});
+
+it("gives competing agents no way to see each other", async () => {
+  const report = await run({
+    cwd: await tempRepo(),
+    limits,
+    threads: [thread("claude", { emit: [claudeResult()] })],
+  });
+  const log = await readFile(report.logFile, "utf8");
+  expect(log).not.toContain("teammate");
+  expect(claudeCodeAdapter().command({ prompt: "", cwd: "", limits }).args).not.toContain(
+    "--mcp-config",
+  );
+});
+
 it("warns when an agent cannot enforce the turn limit", async () => {
   const warnings: string[] = [];
   await run({

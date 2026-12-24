@@ -10,8 +10,22 @@ export function codexAdapter(binary = "codex"): AgentAdapter {
     command(job) {
       const args = ["exec", "--json", "--sandbox", "workspace-write", "--cd", job.cwd];
       if (job.model) args.push("--model", job.model);
+      const env: Record<string, string> = {};
+      if (job.mcp) {
+        const { name, url, token } = job.mcp;
+        const settings = {
+          url,
+          bearer_token_env_var: "DICHESTRA_TOKEN",
+          // Nobody is there to approve a call, and these tools only touch shared memory.
+          default_tools_approval_mode: "approve",
+        };
+        for (const [key, value] of Object.entries(settings)) {
+          args.push("-c", `mcp_servers.${name}.${key}=${JSON.stringify(value)}`);
+        }
+        env.DICHESTRA_TOKEN = token;
+      }
       args.push("-"); // read the prompt from stdin
-      return { command: binary, args };
+      return { command: binary, args, env };
     },
     createParser: createCodexParser,
   };
