@@ -62,7 +62,9 @@ export function checkPlan(plan: Plan): { plan: Plan } | { problems: string[] } {
 
   const perAgent = new Map<string, number>();
   tasks.forEach((task, index) => {
-    if (task.id === "coordinator") problems.push('The id "coordinator" is taken');
+    if (task.id === "coordinator" || task.id === "integration") {
+      problems.push(`The id "${task.id}" is taken`);
+    }
     const count = (perAgent.get(task.agent) ?? 0) + 1;
     perAgent.set(task.agent, count);
     if (count === MAX_TASKS_PER_AGENT + 1) {

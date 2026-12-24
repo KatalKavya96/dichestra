@@ -1,10 +1,7 @@
-import { randomBytes } from "node:crypto";
-import { once } from "node:events";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { type McpConnection, McpHttpServer } from "../mcp-http.js";
 import { redact } from "../redact.js";
 import {
   ConflictError,
@@ -25,12 +22,6 @@ export type MemoryEvent =
   | { type: "fact_added"; fact: Fact }
   | { type: "message_sent"; to: string; message: Message };
 
-export interface McpConnection {
-  url: string;
-  /** Identifies the thread, so an agent cannot write as someone else. */
-  token: string;
-}
-
 export interface MemoryServerOptions {
   store: MemoryStore;
   runId: string;
@@ -43,31 +34,25 @@ export interface MemoryServerOptions {
  * runs inside the harness, so there is one writer and every change is seen live.
  */
 export class MemoryServer {
-  private readonly tokens = new Map<string, string>();
   private readonly active: Set<string>;
   private readonly lastRead = new Map<string, number>();
   private readonly waiting = new Set<() => void>();
-  private readonly http = createServer((req, res) => void this.handle(req, res));
+  private http!: McpHttpServer;
 
   private constructor(private readonly options: MemoryServerOptions) {
     this.active = new Set(options.threads);
-    for (const thread of options.threads) {
-      this.tokens.set(randomBytes(32).toString("base64url"), thread);
-    }
   }
 
   static async start(options: MemoryServerOptions): Promise<MemoryServer> {
     const server = new MemoryServer(options);
-    server.http.listen(0, "127.0.0.1");
-    await once(server.http, "listening");
+    server.http = await McpHttpServer.start(options.threads, (thread, res) =>
+      server.createMcp(thread, res),
+    );
     return server;
   }
 
   connection(thread: string): McpConnection {
-    const token = [...this.tokens].find(([, id]) => id === thread)?.[0];
-    if (!token) throw new Error(`Unknown thread ${thread}`);
-    const { port } = this.http.address() as AddressInfo;
-    return { url: `http://127.0.0.1:${port}/mcp`, token };
+    return this.http.connection(thread);
   }
 
   /** Call when a thread's agent has exited, so that nobody waits for it. */
@@ -85,39 +70,13 @@ export class MemoryServer {
   async close(): Promise<void> {
     this.active.clear();
     this.wake();
-    this.http.close();
-    this.http.closeAllConnections();
-    await once(this.http, "close");
-  }
-
-  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const token = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
-    const thread = this.tokens.get(token);
-    if (!thread) {
-      res.writeHead(401).end();
-      return;
-    }
-    if (req.method !== "POST") {
-      res.writeHead(405, { allow: "POST" }).end();
-      return;
-    }
-    try {
-      // Stateless: each request stands alone, so there are no sessions to expire.
-      const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-      const mcp = this.createMcp(thread, res);
-      await mcp.connect(transport as Parameters<McpServer["connect"]>[0]);
-      res.once("close", () => void mcp.close());
-      await transport.handleRequest(req, res);
-    } catch (error) {
-      if (!res.headersSent) res.writeHead(500);
-      res.end(error instanceof Error ? error.message : String(error));
-    }
+    await this.http.close();
   }
 
   private createMcp(thread: string, res: ServerResponse): McpServer {
     const { store, runId, threads, onEvent } = this.options;
     const teammates = threads.filter((id) => id !== thread);
-    const mcp = new McpServer({ name: "dichestra", version: "0.3.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.4.0" });
 
     mcp.registerTool(
       "board_read",

@@ -8,7 +8,8 @@ export function codexAdapter(binary = "codex"): AgentAdapter {
     // `codex exec` has no turn limit and reports tokens but not money.
     capabilities: { maxTurns: false, reportsCost: false },
     command(job) {
-      const args = ["exec", "--json", "--sandbox", "workspace-write", "--cd", job.cwd];
+      const sandbox = job.readOnly ? "read-only" : "workspace-write";
+      const args = ["exec", "--json", "--sandbox", sandbox, "--cd", job.cwd];
       if (job.model) args.push("--model", job.model);
       const env: Record<string, string> = {};
       if (job.mcp) {

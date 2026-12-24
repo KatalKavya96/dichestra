@@ -4,14 +4,29 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { claudeCodeAdapter } from "./agents/claude-code.js";
 import { codexAdapter } from "./agents/codex.js";
-import type { AgentEvent, AgentLimits } from "./agents/types.js";
+import type { Agent, AgentEvent, AgentLimits } from "./agents/types.js";
 import { type CoordinateResult, coordinate, type PlanDecision } from "./coordinator/coordinate.js";
 import type { Plan } from "./coordinator/plan.js";
 import type { MemoryEvent } from "./memory/server.js";
 import { MemoryStore } from "./memory/store.js";
 import { createModel, DEFAULT_COORDINATOR } from "./models/providers.js";
-import { memoryFile, type RunReport, run, type ThreadReport, type ThreadSpec } from "./run.js";
-import { findRepoRoot } from "./worktree.js";
+import { type MergeReport, Pipeline, type PipelineEvent } from "./pipeline/pipeline.js";
+import type { Finding } from "./pipeline/review.js";
+import {
+  memoryFile,
+  type RunReport,
+  run,
+  startRun,
+  type ThreadReport,
+  type ThreadSpec,
+} from "./run.js";
+import {
+  excludeStateDir,
+  findRepoRoot,
+  isInCheckout,
+  mergeIntoCheckout,
+  resolveCommit,
+} from "./worktree.js";
 
 const HELP = `Run Claude Code and Codex side by side on the current repository.
 
@@ -24,6 +39,10 @@ Usage:
                                                      and work independently
   dichestra facts [query]                            show what the project remembers
 
+Except with --both, finished work is checked, reviewed by the other agent and merged onto
+a branch of its own. You decide whether it goes into yours. The check comes from
+dichestra.json, for example {"setup": "npm ci", "check": "npm test", "image": "node:22"}.
+
 Options:
   --timeout <minutes>       stop an agent after this long (default 15)
   --max-turns <n>           turn limit, for agents that support one (Claude Code)
@@ -33,14 +52,16 @@ Options:
   --coordinator <name>      model that plans, as <provider>/<model>
                             (default anthropic/claude-opus-5-6)
   --coordinator-url <url>   another address for that provider's API
-  --yes                     start the agents without asking
+  --yes                     start the agents without asking. Never merges into your branch
+  --no-merge                stop when the agents finish
   -h, --help                show this help
 
 The coordinator needs an API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
 XAI_API_KEY, DASHSCOPE_API_KEY or OPENROUTER_API_KEY, to match its provider. Use
 DICHESTRA_API_KEY instead to keep the key away from the agents.
 
-DICHESTRA_CLAUDE_BIN and DICHESTRA_CODEX_BIN override which programs are run.
+DICHESTRA_CLAUDE_BIN, DICHESTRA_CODEX_BIN and DICHESTRA_DOCKER_BIN override which programs
+are run.
 `;
 
 async function main(): Promise<number> {
@@ -58,6 +79,7 @@ async function main(): Promise<number> {
       coordinator: { type: "string", default: DEFAULT_COORDINATOR },
       "coordinator-url": { type: "string" },
       yes: { type: "boolean", default: false },
+      "no-merge": { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -83,7 +105,7 @@ async function main(): Promise<number> {
     throw new Error("Use --both, or --claude and --codex, but not together");
   }
 
-  const agents = {
+  const agents: Record<"claude" | "codex", Agent> = {
     claude: {
       adapter: claudeCodeAdapter(process.env.DICHESTRA_CLAUDE_BIN),
       model: values["claude-model"],
@@ -118,13 +140,18 @@ async function main(): Promise<number> {
       limits,
       baseRef: values.base,
       signal: controller.signal,
+      merge: !values["no-merge"],
       onEvent: printEvent,
       approve: async (plan) => {
         printPlan(plan);
         return values.yes ? { type: "approve" } : askAboutPlan(controller);
       },
     });
-    return printGoalResult(result);
+    const code = printGoalResult(result);
+    if (result.merge && result.report && !result.cancelled) {
+      await offerMerge(result.merge, result.report, controller);
+    }
+    return code;
   }
 
   const tasks = { claude: values.claude ?? values.both, codex: values.codex ?? values.both };
@@ -135,32 +162,88 @@ async function main(): Promise<number> {
   });
   if (threads.length === 0) throw new Error("Give at least one task. See dichestra --help");
 
+  const repo = await findRepoRoot(process.cwd());
+  const baseCommit = await resolveCommit(repo, values.base ?? "HEAD");
+  await excludeStateDir(repo);
+  const session = startRun(repo);
+  const shared = { limits, signal: controller.signal, onEvent: printEvent, session };
+  // Two answers to one task are alternatives. Merging both would make no sense.
+  const pipeline =
+    values.both === undefined && !values["no-merge"]
+      ? await Pipeline.open({ ...shared, repo, baseCommit, agents: Object.values(agents) })
+      : undefined;
   const report = await run({
-    cwd: process.cwd(),
+    ...shared,
+    cwd: repo,
     threads,
-    limits,
+    baseRef: baseCommit,
     shareMemory: values.both === undefined,
-    signal: controller.signal,
-    onEvent: printEvent,
-    ...(values.base ? { baseRef: values.base } : {}),
+    ...(pipeline ? { note: pipeline.promptNote } : {}),
   });
+  const merge = await pipeline?.merge(threads, report);
   printReport(report);
-  return report.threads.every((thread) => thread.status === "completed") ? 0 : 1;
+  if (merge) {
+    printMerge(merge);
+    await offerMerge(merge, report, controller);
+  }
+  return succeeded(report, merge) ? 0 : 1;
+}
+
+function succeeded(report: RunReport, merge: MergeReport | undefined): boolean {
+  return (
+    report.threads.every((thread) => thread.status === "completed") &&
+    (merge?.verdicts.every(({ status }) => status !== "rejected") ?? true)
+  );
+}
+
+/** The user's branch changes only here, and only after a clear yes. */
+async function offerMerge(
+  { result }: MergeReport,
+  report: RunReport,
+  controller: AbortController,
+): Promise<void> {
+  if (!result || controller.signal.aborted) return;
+  const repo = await findRepoRoot(process.cwd());
+  const byHand = `To take it: git merge ${result.branch}\n`;
+  process.stdout.write(
+    `\nMerged work is on ${result.branch}.\nTo look at it: git diff ${report.baseCommit.slice(0, 8)} ${result.branch}\n`,
+  );
+  if (!process.stdin.isTTY || !(await isInCheckout(repo, report.baseCommit))) {
+    process.stdout.write(byHand);
+    return;
+  }
+  const answer = await ask("Merge it into your current branch? [y/N] ", controller);
+  if (!/^y(es)?$/i.test(answer ?? "")) {
+    process.stdout.write(`Your branch is unchanged. ${byHand}`);
+    return;
+  }
+  try {
+    await mergeIntoCheckout(repo, result.commit, `Merge Dichestra run ${report.runId}`);
+    process.stdout.write("Merged.\n");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Your branch is unchanged, because git could not merge:\n${reason}\n`);
+    process.stdout.write(byHand);
+  }
 }
 
 /** Anything but a clear yes stops the run. Other text goes back to the coordinator. */
 async function askAboutPlan(controller: AbortController): Promise<PlanDecision> {
+  const answer = await ask("Start these agents? [y/N, or say what to change] ", controller);
+  if (/^y(es)?$/i.test(answer ?? "")) return { type: "approve" };
+  if (!answer || /^no?$/i.test(answer)) return { type: "cancel" };
+  return { type: "change", feedback: answer };
+}
+
+/** Returns undefined on Ctrl-C or a closed terminal. */
+async function ask(question: string, controller: AbortController): Promise<string | undefined> {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   // readline takes over Ctrl-C while it waits.
   terminal.once("SIGINT", () => controller.abort());
   try {
-    const question = "Start these agents? [y/N, or say what to change] ";
-    const answer = (await terminal.question(question, { signal: controller.signal })).trim();
-    if (/^y(es)?$/i.test(answer)) return { type: "approve" };
-    if (answer === "" || /^no?$/i.test(answer)) return { type: "cancel" };
-    return { type: "change", feedback: answer };
+    return (await terminal.question(question, { signal: controller.signal })).trim();
   } catch {
-    return { type: "cancel" }; // Ctrl-C or a closed terminal
+    return undefined;
   } finally {
     terminal.close();
   }
@@ -179,6 +262,7 @@ function printPlan(plan: Plan): void {
 function printGoalResult(result: CoordinateResult): number {
   const { report, usage } = result;
   if (report) printReport(report);
+  if (result.merge) printMerge(result.merge);
   if (result.cancelled) process.stdout.write("\nCancelled.\n");
   if (result.error) process.stderr.write(`\nThe coordinator failed: ${result.error}\n`);
   process.stdout.write(
@@ -186,7 +270,7 @@ function printGoalResult(result: CoordinateResult): number {
   );
   if (!report) process.stdout.write(`Event log: ${result.logFile}\n`);
   if (result.text) process.stdout.write(`\n${result.text}\n`);
-  const agentsDone = report?.threads.every((thread) => thread.status === "completed") ?? true;
+  const agentsDone = !report || succeeded(report, result.merge);
   return agentsDone && !result.cancelled && !result.error ? 0 : 1;
 }
 
@@ -198,12 +282,12 @@ function positive(flag: string, value: string): number {
   return number;
 }
 
-function printEvent(thread: string, event: AgentEvent | MemoryEvent): void {
+function printEvent(thread: string, event: AgentEvent | MemoryEvent | PipelineEvent): void {
   const line = describe(event);
   if (line) process.stdout.write(`[${thread}] ${line}\n`);
 }
 
-function describe(event: AgentEvent | MemoryEvent): string {
+function describe(event: AgentEvent | MemoryEvent | PipelineEvent): string {
   switch (event.type) {
     case "message":
       return firstLine(event.text);
@@ -217,6 +301,16 @@ function describe(event: AgentEvent | MemoryEvent): string {
       return firstLine(`fact ${event.fact.id}: ${event.fact.content}`);
     case "message_sent":
       return firstLine(`to ${event.to}: ${event.message.summary}`);
+    case "check":
+      return `${event.command}: ${event.ok ? "passed" : "failed"} in ${(event.durationMs / 1000).toFixed(1)}s`;
+    case "review":
+      return `reviewed by ${event.reviewer}: ${describeFindings(event.findings)}`;
+    case "conflict":
+      return `conflicts with merged work in ${event.files.join(", ")}`;
+    case "verdict":
+      return firstLine(
+        `${event.status === "merged" ? "ready" : event.status}${event.reason ? `: ${event.reason}` : ""}`,
+      );
     default:
       return "";
   }
@@ -255,6 +349,35 @@ function printReport(report: RunReport): void {
   }
   lines.push("", `Event log: ${report.logFile}`, "");
   process.stdout.write(lines.join("\n"));
+}
+
+function printMerge({ verdicts, extraWork, checked }: MergeReport): void {
+  const lines = [""];
+  if (!checked) {
+    lines.push("No check was run, because there is no dichestra.json. Only the reviews were done.");
+  }
+  for (const { id, status, reason, findings, adaptedBy } of verdicts) {
+    // Nothing is in the user's branch yet, so "merged" would mislead here.
+    lines.push(`${id}: ${status === "merged" ? "ready" : status}${reason ? `. ${reason}` : ""}`);
+    if (adaptedBy) lines.push(`  ${adaptedBy} changed it to fit with the work merged before it`);
+    for (const { severity, location, problem } of findings) {
+      lines.push(`  [${severity}] ${location}: ${firstLine(problem)}`);
+    }
+  }
+  if (extraWork.length > 0) lines.push("", "Reviews and fixes also used:");
+  for (const { thread, kind, agent, usage, costUsd } of extraWork) {
+    const tokens = usage
+      ? `${usage.inputTokens} tokens in (${usage.cachedInputTokens} cached), ${usage.outputTokens} out`
+      : "tokens not reported";
+    const cost = costUsd === null ? "" : `, $${costUsd.toFixed(4)} (agent's own estimate)`;
+    lines.push(`  ${thread} ${kind}, ${agent}: ${tokens}${cost}`);
+  }
+  process.stdout.write(`${lines.join("\n")}\n`);
+}
+
+function describeFindings(findings: Finding[]): string {
+  const blocking = findings.filter(({ severity }) => severity === "blocking").length;
+  return `${blocking} blocking, ${findings.length - blocking} minor`;
 }
 
 function threadLines(thread: ThreadReport): string[] {
