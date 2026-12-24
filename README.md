@@ -2,7 +2,7 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 8 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+**Status: phase 9 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
 approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
 they share a task board, facts and messages. Finished work is checked, reviewed by someone else and
 merged onto a branch of its own. You decide whether it goes into yours.
@@ -74,6 +74,36 @@ runs before it, with network access, and has to install into the project folder.
 container, replace `image` with `"runOnHost": true`.
 
 Without this file, changes are only reviewed, not tested.
+
+### Find out what your tests miss
+
+For Python projects with pytest:
+
+```sh
+dichestra audit src/payments
+```
+
+This changes your code in small ways, one at a time, such as `>=` to `>`, and runs the tests on each
+version. If they still pass, they would also miss that mistake if someone made it. It also counts which
+lines the tests run, and looks for unsafe code with [Bandit](https://bandit.readthedocs.io). Measuring
+uses no model and costs nothing.
+
+You then see a plan with a task for each of the biggest gaps. Work is only accepted with proof: new tests
+have to catch a mistake that the old ones missed, and the tests for a security fix have to fail on the old
+code. At the end everything is measured again. "Audit" in the "Panels" menu does the same in the browser.
+
+![The "Audit" panel lists the changes that the tests of a small sample project miss, next to the plan.](docs/audit.png)
+
+The project needs a `dichestra.json` as described above. Its `setup` should install into `.venv`, where the
+audit then adds its own tools. Your checkout stays as it is. For example:
+
+```json
+{
+  "setup": "python -m venv .venv && .venv/bin/pip install -e . pytest",
+  "check": ".venv/bin/pytest",
+  "image": "python:3.13"
+}
+```
 
 ### Split the work yourself
 
@@ -158,6 +188,10 @@ only if you say yes at the end. To take the first version of one agent's work in
   sandbox. Each gets its own port in `PORT`, but they can still fight over a local database.
 - **An agent could weaken your tests.** The check command cannot be changed by an agent, but the tests
   it runs can. The reviewer is told to look for that. Look at the final diff yourself too.
+- **An audit tries at most 300 changes.** In larger code they are spread evenly, so name a smaller folder
+  for a full picture. It has 30 minutes, and code outside of functions is not changed.
+- **100% is not the goal of an audit.** Some changes make no difference to anyone, and no test can catch
+  them.
 - **Reviews cost tokens.** Each change is reviewed at least once, and again after every fix.
 - **A finished agent cannot be reached.** If a teammate writes too late, the report says how many
   messages went unread.
@@ -177,6 +211,7 @@ only if you say yes at the end. To take the first version of one agent's work in
 ```
 cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, sums up
         │    └─ models/     Anthropic and OpenAI-compatible APIs
+        ├─ audit/           measures tests, plans from the numbers, demands proof
         ├─ web/             serves the interface in ui/ and streams the log to it
         ├─ team/            who has which role, and the providers you added
         ├─ usage/           asks each vendor about your account

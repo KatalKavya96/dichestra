@@ -1,6 +1,6 @@
 {
   "name": "dichestra",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Run coding agents from different vendors side by side on one repository.",
   "type": "module",
@@ -15,7 +15,7 @@
   },
   "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && vite build ui --logLevel warn",
+    "build": "tsc -p tsconfig.build.json && cp src/audit/measure.py dist/audit/ && vite build ui --logLevel warn",
     "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
     "lint": "biome check .",
     "format": "biome check --write .",

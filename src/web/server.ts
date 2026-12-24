@@ -39,6 +39,7 @@ const HEADERS = {
 };
 
 const goalBody = z.strictObject({ goal: z.string().trim().min(1).max(50_000) });
+const auditBody = z.strictObject({ paths: z.array(z.string().min(1)).min(1).max(20) });
 const planBody = z.strictObject({
   number: z.number().int(),
   decision: z.discriminatedUnion("type", [
@@ -202,6 +203,9 @@ export class WebServer {
         return;
       case "POST goals":
         send(res, 202, session.startGoal((await readBody(req, goalBody)).goal));
+        return;
+      case "POST audits":
+        send(res, 202, session.startAudit((await readBody(req, auditBody)).paths));
         return;
       case "POST runs/plan": {
         const { number, decision } = await readBody(req, planBody);

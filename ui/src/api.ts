@@ -62,6 +62,7 @@ export const api = {
   models: async (providerId: string): Promise<ListedModel[]> =>
     (await request("GET", `providers/${providerId}/models`)).json(),
   startGoal: (goal: string) => request("POST", "goals", { goal }),
+  startAudit: (paths: string[]) => request("POST", "audits", { paths }),
   decidePlan: (runId: string, number: number, decision: PlanDecision) =>
     request("POST", `runs/${runId}/plan`, { number, decision }),
   accept: (runId: string, commit: string) => request("POST", `runs/${runId}/accept`, { commit }),

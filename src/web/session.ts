@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { audit } from "../audit/audit.js";
 import {
   type CoordinateOptions,
   coordinate,
@@ -7,8 +8,8 @@ import {
 } from "../coordinator/coordinate.js";
 import { git } from "../git.js";
 import type { MergeReport } from "../pipeline/pipeline.js";
-import { startRun } from "../run.js";
-import type { Members, Team } from "../team/team.js";
+import { type RunSession, startRun } from "../run.js";
+import type { Team } from "../team/team.js";
 import { isInCheckout, mergeIntoCheckout, STATE_DIR } from "../worktree.js";
 import type { Hub } from "./hub.js";
 
@@ -45,26 +46,47 @@ export class ChatSession {
   ) {}
 
   startGoal(goal: string): { runId: string } {
-    if (this.active) throw new RequestError(409, "A goal is already being worked on");
     const { team, ...options } = this.options;
-    let members: Members;
+    const earlier = this.hub.conversation();
+    return this.start(
+      () => team.members(),
+      (members, shared) => coordinate({ ...options, ...members, ...shared, goal, earlier }),
+    );
+  }
+
+  /** Measures first, and asks about the tasks like about any other plan. */
+  startAudit(paths: string[]): { runId: string } {
+    const { team, limits, baseRef } = this.options;
+    return this.start(
+      () => team.workers(),
+      (workers, shared) => audit({ limits, baseRef, ...workers, ...shared, paths }),
+    );
+  }
+
+  private start<T>(
+    findTeam: () => T,
+    work: (
+      team: T,
+      shared: Pick<CoordinateOptions, "cwd" | "approve"> & {
+        session: RunSession;
+        signal: AbortSignal;
+      },
+    ) => Promise<unknown>,
+  ): { runId: string } {
+    if (this.active) throw new RequestError(409, "A goal is already being worked on");
+    let team: T;
     try {
-      members = team.members();
+      team = findTeam();
     } catch (error) {
       throw new RequestError(409, error instanceof Error ? error.message : String(error));
     }
-    const earlier = this.hub.conversation();
     const session = startRun(this.repo, this.hub.push);
     const { runId } = session;
     const controller = new AbortController();
     const active: ActiveRun = { runId, controller, done: Promise.resolve() };
     this.active = active;
-    active.done = coordinate({
-      ...options,
-      ...members,
+    active.done = work(team, {
       cwd: this.repo,
-      goal,
-      earlier,
       session,
       signal: controller.signal,
       approve: (_, number) =>

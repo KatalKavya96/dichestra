@@ -118,3 +118,23 @@ literal 3
     { path: "new.png", note: "new, binary", lines: [] },
   ]);
 });
+
+it("keeps what an audit measured before and after the work", () => {
+  const measured = (when: string, killed: number) =>
+    entry("coordinator", "measured", { type: "measured", when, mutants: { killed } }, "a1");
+  const story = [
+    entry("coordinator", "goal", { goal: "Audit it", audit: true }, "a1"),
+    measured("before", 1),
+    entry("coordinator", "plan_submitted", { number: 1, plan }, "a1"),
+    measured("after", 2),
+  ];
+  expect(applyEntries(NO_RUNS, story.slice(0, 1)).byId.a1?.status).toBe("measuring");
+  expect(applyEntries(NO_RUNS, story).byId.a1).toMatchObject({
+    audit: { before: { mutants: { killed: 1 } }, after: { mutants: { killed: 2 } } },
+    items: [
+      { kind: "measured", when: "before" },
+      { kind: "plan" },
+      { kind: "measured", when: "after" },
+    ],
+  });
+});

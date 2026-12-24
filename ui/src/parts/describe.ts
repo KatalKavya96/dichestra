@@ -25,6 +25,12 @@ export function describe(event: ThreadEvent): { label: string; text: string; ton
         text: event.ok ? event.command : `$ ${event.command}\n${event.output}`,
         tone: event.ok ? "good" : "bad",
       };
+    case "proof":
+      return {
+        label: event.ok ? "Proven" : "Not proven",
+        text: event.text,
+        tone: event.ok ? "good" : "bad",
+      };
     case "review": {
       const lines = event.findings.map(
         ({ severity, location, problem }) => `${severity}: ${location}\n${problem}`,

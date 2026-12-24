@@ -20,6 +20,7 @@ import {
 } from "./layouts.js";
 import { AccountsPanel } from "./panels/accounts.js";
 import { ApprovalsPanel } from "./panels/approvals.js";
+import { AuditPanel } from "./panels/audit.js";
 import { BoardPanel } from "./panels/board.js";
 import { ChatPanel } from "./panels/chat.js";
 import { DiffPanel } from "./panels/diff.js";
@@ -36,6 +37,7 @@ const SAVE_DELAY_MS = 500;
 const components = {
   chat: ChatPanel,
   board: BoardPanel,
+  audit: AuditPanel,
   approvals: ApprovalsPanel,
   meter: MeterPanel,
   thread: ThreadPanel,

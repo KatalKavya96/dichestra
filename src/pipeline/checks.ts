@@ -76,13 +76,13 @@ export async function runCheck(
   return { ...check, durationMs: Date.now() - startedAt };
 }
 
-interface StepOptions {
+export interface StepOptions {
   checkout: string;
   network: boolean;
   signal?: AbortSignal | undefined;
 }
 
-async function runStep(
+export async function runStep(
   config: CheckConfig,
   script: string,
   { checkout, network, signal }: StepOptions,

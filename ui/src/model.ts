@@ -1,15 +1,17 @@
 import type { AgentEvent, Usage } from "../../src/agents/types.js";
+import type { Measured } from "../../src/audit/audit.js";
 import type { PlanDecision } from "../../src/coordinator/coordinate.js";
 import type { Plan } from "../../src/coordinator/plan.js";
 import type { MemoryEvent } from "../../src/memory/server.js";
 import type { MergeReport, PipelineEvent, Verdict } from "../../src/pipeline/pipeline.js";
 import type { HubEntry } from "../../src/web/hub.js";
 
-export type { HubEntry, MergeReport, Plan, PlanDecision, Verdict };
+export type { HubEntry, Measured, MergeReport, Plan, PlanDecision, Verdict };
 
 export type RunStatus =
   | "starting"
   | "planning"
+  | "measuring"
   | "awaiting_plan"
   | "working"
   | "merging"
@@ -36,6 +38,7 @@ export type ChatItem =
   | { seq: number; kind: "message"; text: string }
   | { seq: number; kind: "tools"; count: number }
   | { seq: number; kind: "plan"; number: number }
+  | { seq: number; kind: "measured"; when: Measured["when"] }
   | { seq: number; kind: "threads" }
   | { seq: number; kind: "result" };
 
@@ -77,6 +80,8 @@ export interface Run {
   id: string;
   /** Null for a run started with `dichestra run`. */
   goal: string | null;
+  /** For an audit, what was measured before and after the work. */
+  audit?: Partial<Record<Measured["when"], Measured>>;
   /** The model that plans. */
   model?: string;
   startedAt: string;
@@ -154,10 +159,20 @@ function applyToRun(
   editThread: (run: Run, id: string) => Thread | undefined,
 ): void {
   switch (type) {
-    case "goal":
-      ({ goal: run.goal, model: run.model } = data as { goal: string; model: string });
-      run.status = "planning";
+    case "goal": {
+      const { goal, model, audit } = data as { goal: string; model?: string; audit?: true };
+      run.goal = goal;
+      if (model) run.model = model;
+      if (audit) run.audit = {};
+      run.status = audit ? "measuring" : "planning";
       break;
+    }
+    case "measured": {
+      const measured = data as Measured;
+      run.audit = { ...run.audit, [measured.when]: measured };
+      run.items.push({ seq, kind: "measured", when: measured.when });
+      break;
+    }
     case "message":
       run.items.push({ seq, kind: "message", text: (data as { text: string }).text });
       break;

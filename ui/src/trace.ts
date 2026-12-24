@@ -110,6 +110,12 @@ export function buildTrace(entries: HubEntry[]): Trace {
           failed: data.stop === "refused" || data.stop === "max_tokens",
         });
         break;
+      case "measured":
+        add(actor, {
+          ...{ seq, kind: "check", name: "Measured the tests", end },
+          start: end - (data.durationMs ?? 0),
+        });
+        break;
       case "plan_submitted":
         open.set(`${id}/plan`, add(actor, { seq, kind: "wait", name: "Waiting for you" }));
         break;

@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { openDiff, openThread, openTrace, showPanel } from "../dock.js";
 import { type ChatItem, hasEnded, type Run } from "../model.js";
 import { describe } from "../parts/describe.js";
+import { MeasuredCard } from "../parts/measured-card.js";
 import { PlanCard } from "../parts/plan-card.js";
 import { count, ResultCard } from "../parts/result-card.js";
 import { useFollow } from "../parts/scroll.js";
@@ -59,6 +60,11 @@ function Welcome() {
           Choose who plans, builds and reviews
         </button>
       </p>
+      <p>
+        <button type="button" className="link" onClick={() => showPanel("audit")}>
+          Find out what your Python tests miss
+        </button>
+      </p>
     </div>
   );
 }
@@ -111,6 +117,8 @@ function Item({ run, item }: { run: Run; item: ChatItem }) {
       return <p className="quiet">Looked at the code ({count(item.count, "step")})</p>;
     case "plan":
       return <PlanCard run={run} number={item.number} />;
+    case "measured":
+      return <MeasuredCard run={run} when={item.when} />;
     case "threads":
       return (
         <ul className="threads" aria-label="Tasks">
