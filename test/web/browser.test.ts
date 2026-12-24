@@ -14,13 +14,16 @@ const executablePath = [
 ].find((file) => file && existsSync(file));
 
 describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
-  let browser: Browser;
+  let browser: Browser | undefined;
+  // Chrome's first start can take over ten seconds on a busy machine. Its own limit is the shorter one,
+  // because that error comes with Chrome's output.
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: executablePath as string });
-  });
-  afterAll(() => browser.close());
+    browser = await chromium.launch({ executablePath: executablePath as string, timeout: 60_000 });
+  }, 70_000);
+  afterAll(() => browser?.close());
 
   async function open(url: string) {
+    if (!browser) throw new Error("The browser did not start");
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
     context.setDefaultTimeout(15_000);
     onTestFinished(() => context.close());
