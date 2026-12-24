@@ -1,6 +1,6 @@
 {
   "name": "dichestra",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Run coding agents from different vendors side by side on one repository.",
   "type": "module",
@@ -15,18 +15,29 @@
   },
   "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json && vite build ui --logLevel warn",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "pnpm build && vitest run"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@tanstack/react-virtual": "^3.15.4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "dockview-react": "^8.11.1",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
     "typescript": "7.1.2",
-    "vitest": "5.1.2"
+    "vite": "^8.4.6",
+    "vitest": "5.1.2",
+    "zustand": "^5.1.1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

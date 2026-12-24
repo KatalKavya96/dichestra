@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type AgentOutcome, type RunAgentOptions, runAgent } from "./agents/process.js";
 import type { AgentAdapter, AgentEvent, AgentJob, AgentLimits } from "./agents/types.js";
-import { EventLog } from "./event-log.js";
+import { EventLog, type LogEntry } from "./event-log.js";
 import { brief } from "./memory/briefing.js";
 import { type MemoryEvent, MemoryServer } from "./memory/server.js";
 import { MemoryStore } from "./memory/store.js";
@@ -43,10 +43,18 @@ export interface RunSession {
   log: EventLog;
 }
 
-export function startRun(repo: string): RunSession {
+export function startRun(
+  repo: string,
+  onAppend?: (runId: string, entry: LogEntry) => void,
+): RunSession {
   const runId = createRunId();
   const dir = path.join(repo, STATE_DIR, "runs", runId);
-  return { runId, dir, log: new EventLog(path.join(dir, "events.jsonl")) };
+  const log = new EventLog(logFile(repo, runId), (entry) => onAppend?.(runId, entry));
+  return { runId, dir, log };
+}
+
+export function logFile(repo: string, runId: string): string {
+  return path.join(repo, STATE_DIR, "runs", runId, "events.jsonl");
 }
 
 export interface RunOptions {
@@ -120,6 +128,8 @@ export async function run(options: RunOptions): Promise<RunReport> {
       const prompt = options.note ? `${task}\n\n${options.note}` : task;
       log.append(thread.id, "thread_started", {
         agent: thread.adapter.id,
+        label: thread.adapter.label,
+        ...(thread.title ? { title: thread.title } : {}),
         prompt,
         model: thread.model ?? null,
         worktree,

@@ -20,15 +20,20 @@ export interface LogEntry {
  * Likely secrets are removed first.
  */
 export class EventLog {
-  private seq = 0;
-
-  constructor(readonly file: string) {
+  constructor(
+    readonly file: string,
+    private readonly onAppend?: (entry: LogEntry) => void,
+    /** Where to go on counting when an earlier log is continued. */
+    private seq = 0,
+  ) {
     mkdirSync(path.dirname(file), { recursive: true });
   }
 
   append(thread: string | null, type: string, data: unknown, raw?: unknown): void {
     const entry: LogEntry = { seq: this.seq++, at: new Date().toISOString(), thread, type, data };
     if (raw !== undefined) entry.raw = raw;
-    appendFileSync(this.file, `${JSON.stringify(redactDeep(entry))}\n`);
+    const safe = redactDeep(entry) as LogEntry;
+    appendFileSync(this.file, `${JSON.stringify(safe)}\n`);
+    this.onAppend?.(safe);
   }
 }

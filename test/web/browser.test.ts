@@ -1,0 +1,133 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { type Browser, chromium, type Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { scriptedModel } from "../coordinator/helpers.js";
+import { PLAN, startServer } from "./helpers.js";
+
+const executablePath = [
+  process.env.CHROME_PATH,
+  "/opt/pw-browsers/chromium",
+  "/usr/bin/google-chrome",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+].find((file) => file && existsSync(file));
+
+describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
+  let browser: Browser | undefined;
+  // Chrome's first start can take over ten seconds on a busy machine. Its own limit is the shorter one,
+  // because that error comes with Chrome's output.
+  beforeAll(async () => {
+    browser = await chromium.launch({ executablePath: executablePath as string, timeout: 60_000 });
+  }, 70_000);
+  afterAll(() => browser?.close());
+
+  async function open(url: string) {
+    if (!browser) throw new Error("The browser did not start");
+    const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    context.setDefaultTimeout(15_000);
+    onTestFinished(() => context.close());
+    const page = await context.newPage();
+    const problems: string[] = [];
+    page.on("pageerror", (error) => problems.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") problems.push(message.text());
+    });
+    await page.goto(url);
+    return { page, problems };
+  }
+  const shoot = async (page: Page, name: string) => {
+    const dir = process.env.SCREENSHOTS;
+    if (dir) await page.screenshot({ path: path.join(dir, `${name}.png`) });
+  };
+
+  it("runs a goal without the terminal", async () => {
+    const { model } = scriptedModel([
+      [
+        ["list_files", {}],
+        ["read_file", { path: "app.txt" }],
+      ],
+      [["submit_plan", PLAN]],
+      "Both parts are **ready**. ![x](https://evil.example/leak)",
+    ]);
+    const { server, repo } = await startServer(model);
+    const { page, problems } = await open(server.url);
+    await page.getByText("What should change in").waitFor();
+    // The secret must not stay in the address bar.
+    expect(page.url()).not.toContain("#");
+    await shoot(page, "1-welcome");
+
+    await page.getByLabel("Goal").fill("Add a health endpoint");
+    await page.keyboard.press("Enter");
+    const chat = page.locator(".chat");
+    await chat.getByText("Build the API and describe it").waitFor();
+    await shoot(page, "2-plan");
+    await chat.getByRole("button", { name: "Start 2 tasks" }).click();
+
+    const accept = chat.getByRole("button", { name: "Merge into my branch" });
+    await accept.waitFor();
+    expect(await chat.locator(".thread-card").allInnerTexts()).toEqual([
+      expect.stringContaining("Ready"),
+      expect.stringContaining("Ready"),
+    ]);
+    expect(await chat.locator(".coordinator img").count()).toBe(0);
+
+    await chat.getByRole("button", { name: "Add the endpoint" }).click();
+    await page.locator(".events").getByText("Adding the route").waitFor();
+    await shoot(page, "3-thread");
+    await chat.getByRole("button", { name: "View all changes" }).click();
+    await page.locator(".diff .add").getByText("GET /health").waitFor();
+    await shoot(page, "4-diff");
+
+    await accept.click();
+    await chat.getByText("Merged into main.").waitFor();
+    expect(await readFile(path.join(repo, "docs.txt"), "utf8")).toBe("Health\n");
+
+    // The layout is saved a moment after the last change. A reload brings everything back.
+    await page.waitForTimeout(800);
+    await page.reload();
+    await chat.getByText("Merged into main.").waitFor();
+    await page.locator(".diff .add").getByText("GET /health").waitFor();
+    expect(problems).toEqual([]);
+  });
+
+  it("sends a change request back to the coordinator", async () => {
+    const smaller = { ...PLAN, summary: "Only the API", tasks: PLAN.tasks.slice(0, 1) };
+    const { model, results } = scriptedModel([[["submit_plan", PLAN]], [["submit_plan", smaller]]]);
+    const { server } = await startServer(model);
+    const { page } = await open(server.url);
+    await page.getByLabel("Goal").fill("Add a health endpoint");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Needs you" }).click();
+    const needsYou = page.locator(".approvals");
+    await needsYou.getByRole("button", { name: "Ask for changes" }).click();
+    await page.keyboard.type("Skip the docs");
+    await needsYou.getByRole("button", { name: "Send to the coordinator" }).click();
+    await needsYou.getByRole("button", { name: "Start the agent" }).waitFor();
+    expect(results(1)[0]?.content).toContain("Skip the docs");
+  });
+
+  it("moves, closes and restores panels without dragging", async () => {
+    const { server } = await startServer(scriptedModel([]).model);
+    const { page, problems } = await open(server.url);
+    const groups = page.locator(".dv-groupview");
+    const menu = page.getByLabel("Panels");
+    await page.locator(".dv-tab", { hasText: "Usage" }).click();
+    expect(await groups.count()).toBe(2);
+    await menu.selectOption({ label: "Move to the next group" });
+    expect(await groups.count()).toBe(1);
+    await menu.selectOption({ label: "Split below" });
+    expect(await groups.count()).toBe(2);
+    await menu.selectOption({ label: "Close" });
+    expect(await page.locator(".meter, .dv-tab:has-text('Usage')").count()).toBe(0);
+    await menu.selectOption({ label: "Usage" });
+    await page.locator(".dv-tab", { hasText: "Usage" }).waitFor();
+    expect(problems).toEqual([]);
+  });
+
+  it("explains a link that does not work", async () => {
+    const { server } = await startServer(scriptedModel([]).model);
+    const { page } = await open(`${new URL(server.url).origin}/#wrong`);
+    await page.getByText("This link does not work").waitFor();
+  });
+});

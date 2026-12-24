@@ -1,5 +1,10 @@
 import path from "node:path";
-import { type AgentStatus, type RunAgentOptions, runAgent } from "../agents/process.js";
+import {
+  type AgentOutcome,
+  type AgentStatus,
+  type RunAgentOptions,
+  runAgent,
+} from "../agents/process.js";
 import type { Agent, AgentEvent, AgentLimits, Usage } from "../agents/types.js";
 import type { EventLog } from "../event-log.js";
 import { git } from "../git.js";
@@ -24,6 +29,7 @@ export type PipelineEvent =
   | { type: "check"; ok: boolean; command: string; output: string; durationMs: number }
   | { type: "review"; reviewer: string; findings: Finding[] }
   | { type: "conflict"; files: string[] }
+  | ({ type: "work_finished" } & Omit<ExtraWork, "thread">)
   | { type: "verdict"; status: Verdict["status"]; reason: string };
 
 export interface Verdict {
@@ -337,7 +343,7 @@ export class Pipeline {
         { reviewer, checkout, task, patch, limits, previous },
         this.agentOptions(`${id}.review`),
       );
-      this.extraWork.push(extraWork(id, "review", reviewer, outcome));
+      this.count(id, "review", reviewer, outcome);
       this.emit(id, { type: "review", reviewer: reviewer.adapter.label, findings });
       return findings;
     });
@@ -352,11 +358,22 @@ export class Pipeline {
       { prompt, cwd: workspace, limits, ...(author.model ? { model: author.model } : {}) },
       this.agentOptions(`${id}.${kind}`),
     );
-    this.extraWork.push(extraWork(id, kind, author, outcome));
+    this.count(id, kind, author, outcome);
     if (outcome.status !== "completed") {
       throw new Rejected(`${author.adapter.label} could not fix it: ${outcome.text}`);
     }
     return outcome.text;
+  }
+
+  private count(
+    thread: string,
+    kind: ExtraWork["kind"],
+    { adapter }: Agent,
+    { status, usage, costUsd }: AgentOutcome,
+  ): void {
+    const work = { kind, agent: adapter.label, status, usage, costUsd };
+    this.extraWork.push({ thread, ...work });
+    this.emit(thread, { type: "work_finished", ...work });
   }
 
   private otherThan(adapterId: string): Agent {
@@ -414,15 +431,6 @@ function rejection(error: unknown): Pick<Verdict, "status" | "reason" | "finding
     reason,
     findings: error instanceof Rejected ? error.findings : [],
   };
-}
-
-function extraWork(
-  thread: string,
-  kind: ExtraWork["kind"],
-  { adapter }: Agent,
-  { status, usage, costUsd }: Pick<ExtraWork, "status" | "usage" | "costUsd">,
-): ExtraWork {
-  return { thread, kind, agent: adapter.label, status, usage, costUsd };
 }
 
 function fixPrompt({ task, kind }: Change, feedback: string): string {

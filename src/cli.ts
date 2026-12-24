@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -20,6 +21,7 @@ import {
   type ThreadReport,
   type ThreadSpec,
 } from "./run.js";
+import { WebServer } from "./web/server.js";
 import {
   excludeStateDir,
   findRepoRoot,
@@ -33,6 +35,7 @@ const HELP = `Run Claude Code and Codex side by side on the current repository.
 Usage:
   dichestra goal "<goal>"                            a coordinator plans the work, you
                                                      approve it, then the agents run
+  dichestra ui                                       the same in your browser, as a chat
   dichestra run --claude "<task>" --codex "<task>"   split: each agent gets its own task
                                                      and they share memory
   dichestra run --both "<task>"                      compete: both get the same task
@@ -54,6 +57,7 @@ Options:
   --coordinator-url <url>   another address for that provider's API
   --yes                     start the agents without asking. Never merges into your branch
   --no-merge                stop when the agents finish
+  --port <n>                port for dichestra ui (default: any free one)
   -h, --help                show this help
 
 The coordinator needs an API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
@@ -79,6 +83,7 @@ async function main(): Promise<number> {
       coordinator: { type: "string", default: DEFAULT_COORDINATOR },
       "coordinator-url": { type: "string" },
       yes: { type: "boolean", default: false },
+      port: { type: "string" },
       "no-merge": { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
@@ -92,11 +97,12 @@ async function main(): Promise<number> {
     return 0;
   }
   const goal = positionals[0] === "goal" ? positionals.slice(1).join(" ").trim() : "";
-  if (!goal && (positionals.length !== 1 || positionals[0] !== "run")) {
+  const ui = positionals.length === 1 && positionals[0] === "ui";
+  if (!goal && !ui && (positionals.length !== 1 || positionals[0] !== "run")) {
     process.stderr.write(HELP);
     return 2;
   }
-  if (goal && (values.both ?? values.claude ?? values.codex) !== undefined) {
+  if ((goal || ui) && (values.both ?? values.claude ?? values.codex) !== undefined) {
     throw new Error(
       "--claude, --codex and --both belong to dichestra run. A goal is split for you",
     );
@@ -127,6 +133,24 @@ async function main(): Promise<number> {
   const cancel = () => controller.abort();
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
+
+  if (ui) {
+    const server = await WebServer.start({
+      repo: await findRepoRoot(process.cwd()),
+      model: createModel(values.coordinator, { baseURL: values["coordinator-url"] }),
+      agents,
+      limits,
+      baseRef: values.base,
+      merge: !values["no-merge"],
+      ...(values.port ? { port: positive("--port", values.port) } : {}),
+    });
+    process.stdout.write(
+      `Open ${server.url}\nThe link gives full control, so keep it to yourself. Ctrl-C stops Dichestra.\n`,
+    );
+    if (!controller.signal.aborted) await once(controller.signal, "abort");
+    await server.close();
+    return 0;
+  }
 
   if (goal) {
     if (!values.yes && !process.stdin.isTTY) {
@@ -264,7 +288,7 @@ function printGoalResult(result: CoordinateResult): number {
   if (report) printReport(report);
   if (result.merge) printMerge(result.merge);
   if (result.cancelled) process.stdout.write("\nCancelled.\n");
-  if (result.error) process.stderr.write(`\nThe coordinator failed: ${result.error}\n`);
+  if (result.error) process.stderr.write(`\nStopped by a problem: ${result.error}\n`);
   process.stdout.write(
     `\nCoordinator: ${usage.inputTokens} tokens in (${usage.cachedInputTokens} cached), ${usage.outputTokens} out\n`,
   );
