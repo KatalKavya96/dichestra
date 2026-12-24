@@ -143,7 +143,8 @@ function containerArgs(
 ): string[] {
   const user = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : "";
   return [
-    ...["run", "--rm", "--init", "--name", name],
+    // Quiet, or the progress of an image download would be part of the check's output.
+    ...["run", "--quiet", "--rm", "--init", "--name", name],
     ...["--network", network ? "bridge" : "none"],
     ...["--cap-drop", "ALL", "--security-opt", "no-new-privileges"],
     ...["--memory", "4g", "--pids-limit", "2048"],
