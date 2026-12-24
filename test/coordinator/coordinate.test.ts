@@ -78,8 +78,8 @@ it("plans, runs the agents and sums up", async () => {
   // One log tells the whole story, in order.
   const log = (await readFile(result.logFile, "utf8")).trim().split("\n");
   const types = log.map((line) => JSON.parse(line).type);
-  expect(types.indexOf("plan")).toBeLessThan(types.indexOf("run_started"));
-  expect(types.at(-1)).toBe("model_call");
+  expect(types.indexOf("plan_decided")).toBeLessThan(types.indexOf("run_started"));
+  expect(types.at(-1)).toBe("finished");
   const env = path.join(result.report?.threads[0]?.worktree.path ?? "", "env.json");
   expect(await readFile(env, "utf8")).not.toContain("coordinator-only");
 });

@@ -2,10 +2,12 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 4 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+**Status: phase 5 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
 approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
 they share a task board, facts and messages. Finished work is checked, reviewed by the other agent and
 merged onto a branch of its own. You decide whether it goes into yours.
+
+![The chat with a plan and two tasks in review, next to one agent's events and the usage so far. Sample data.](docs/interface.png)
 
 ## Try it
 
@@ -20,11 +22,20 @@ npm link            # puts `dichestra` on your PATH
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 
 cd ~/some/project   # any git repository with at least one commit
-dichestra goal "Validate input on the signup route, and test it"
+dichestra ui        # prints a link to open in your browser
 ```
 
-The coordinator reads the repository and shows you a plan. Nothing starts until you answer `y`. Any
-other text goes back to it as a change request.
+Describe what should change. The coordinator reads the repository and shows you a plan. Nothing starts
+until you approve it, and nothing reaches your branch until you merge the result.
+
+The link contains a secret that gives full control, so do not share it. It works only on your own
+machine and changes with every start.
+
+The same works in the terminal, without a browser:
+
+```sh
+dichestra goal "Validate input on the signup route, and test it"
+```
 
 ### Tell it how to check your project
 
@@ -91,6 +102,7 @@ Everything is under `.dichestra/` in the target repository, which git is told to
 | Path                       | Contents                                            |
 | -------------------------- | --------------------------------------------------- |
 | `memory.db`                | What the project remembers, across runs             |
+| `layout.json`              | How you arranged the panels in the browser          |
 | `runs/<run>/events.jsonl`  | Every event from every agent, in order              |
 | `runs/<run>/<agent>.patch` | Everything that agent changed since the base commit |
 | `wt/<run>/<agent>/`        | The agent's checkout, on branch `dx/<run>/<agent>`  |
@@ -125,6 +137,7 @@ only if you say yes at the end. To take the first version of one agent's work in
 ```
 cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, sums up
         │    └─ models/     Anthropic and OpenAI-compatible APIs
+        ├─ web/             serves the interface in ui/ and streams the log to it
         ├─ pipeline/        checks in containers, reviews, one-at-a-time merges
         └─ run.ts ─┬─ worktree.ts         one worktree per agent, same base commit
                    ├─ event-log.ts        append-only record of the run
@@ -143,3 +156,6 @@ pnpm test        # builds, then runs the tests against a stand-in agent; no acco
 pnpm typecheck
 pnpm lint
 ```
+
+The browser tests use an installed Chrome, or the one in `CHROME_PATH`. Without either they are skipped,
+and so are the container tests without Docker.

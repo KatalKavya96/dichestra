@@ -1,0 +1,114 @@
+import type { HubEntry, PlanDecision } from "./model.js";
+
+const TOKEN_KEY = "dichestra-token";
+
+/** Takes the secret out of the address bar, where it could end up in a screenshot. */
+function takeToken(): string {
+  const fromLink = location.hash.slice(1);
+  if (fromLink) {
+    sessionStorage.setItem(TOKEN_KEY, fromLink);
+    history.replaceState(null, "", location.pathname);
+  }
+  return sessionStorage.getItem(TOKEN_KEY) ?? "";
+}
+
+const token = takeToken();
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request(method: string, path: string, body?: unknown, signal?: AbortSignal) {
+  const response = await fetch(`/api/${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}` },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(signal ? { signal } : {}),
+  });
+  if (response.ok) return response;
+  const { error } = await response.json().catch(() => ({ error: response.statusText }));
+  throw new ApiError(response.status, error);
+}
+
+export interface Project {
+  name: string;
+  coordinator: string;
+  agents: string[];
+  merge: boolean;
+}
+
+export const api = {
+  project: async (): Promise<Project> => (await request("GET", "project")).json(),
+  startGoal: (goal: string) => request("POST", "goals", { goal }),
+  decidePlan: (runId: string, number: number, decision: PlanDecision) =>
+    request("POST", `runs/${runId}/plan`, { number, decision }),
+  accept: (runId: string, commit: string) => request("POST", `runs/${runId}/accept`, { commit }),
+  cancel: (runId: string) => request("POST", `runs/${runId}/cancel`),
+  diff: async (runId: string, thread: string, signal: AbortSignal) =>
+    (await request("GET", `runs/${runId}/diff?thread=${thread}`, undefined, signal)).text(),
+  layout: async () => (await request("GET", "layout")).json(),
+  saveLayout: (layout: object) => request("PUT", "layout", layout),
+};
+
+export interface StreamHandlers {
+  /** The server restarted, so everything it sent before has to go. */
+  onReset: () => void;
+  onEntries: (entries: HubEntry[]) => void;
+  onStatus: (status: "live" | "reconnecting" | "refused") => void;
+}
+
+/**
+ * Follows the log for as long as the page is open. It remembers how far it got, so after a
+ * lost connection it goes on from there without gaps or repeats.
+ */
+export async function followEvents({ onReset, onEntries, onStatus }: StreamHandlers) {
+  let boot = "";
+  let position = 0;
+  let failures = 0;
+  while (true) {
+    try {
+      const { body } = await request("GET", `events?boot=${boot}&after=${position}`);
+      if (!body) throw new Error("No stream");
+      let greeted = false;
+      for await (const lines of readLines(body)) {
+        const messages = lines.filter(Boolean).map((line) => JSON.parse(line));
+        if (!greeted && messages.length > 0) {
+          const hello = messages.shift() as { boot: string; position: number };
+          if (hello.boot !== boot) onReset();
+          ({ boot, position } = hello);
+          greeted = true;
+          failures = 0;
+          onStatus("live");
+        }
+        position += messages.length;
+        if (messages.length > 0) onEntries(messages);
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        onStatus("refused");
+        return;
+      }
+    }
+    onStatus("reconnecting");
+    await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** failures++, 10_000)));
+  }
+}
+
+async function* readLines(body: ReadableStream<Uint8Array>): AsyncGenerator<string[]> {
+  const reader = body.getReader();
+  // One decoder for the whole stream, because a character can be split between two chunks.
+  const decoder = new TextDecoder();
+  let rest = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const lines = (rest + decoder.decode(value, { stream: true })).split("\n");
+    rest = lines.pop() ?? "";
+    yield lines;
+  }
+}

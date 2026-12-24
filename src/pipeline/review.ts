@@ -51,7 +51,7 @@ export async function review(request: ReviewRequest, options: RunAgentOptions): 
 
   let findings: Finding[] | undefined;
   const server = await McpHttpServer.start(["reviewer"], () => {
-    const mcp = new McpServer({ name: "dichestra", version: "0.4.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.5.0" });
     mcp.registerTool(
       "submit_review",
       {
