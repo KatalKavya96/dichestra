@@ -1,0 +1,59 @@
+/**
+ * Token usage in one vendor-neutral shape.
+ *
+ * `inputTokens` is always the TOTAL input, cached tokens included. Vendors disagree here:
+ * Claude reports cached tokens separately from `input_tokens`, Codex counts them inside it.
+ * Each adapter converts to this definition so the numbers can be compared.
+ */
+export interface Usage {
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+}
+
+export type AgentEvent =
+  | { type: "session"; sessionId: string }
+  | { type: "message"; text: string }
+  | { type: "tool"; name: string; detail: string }
+  | { type: "warning"; message: string }
+  | { type: "result"; ok: boolean; text: string; usage: Usage | null; costUsd: number | null };
+
+export interface AgentLimits {
+  timeoutMs: number;
+  /** Only some agents can enforce this. See `AgentCapabilities.maxTurns`. */
+  maxTurns?: number;
+}
+
+export interface AgentJob {
+  prompt: string;
+  cwd: string;
+  limits: AgentLimits;
+  model?: string;
+}
+
+export interface AgentCapabilities {
+  maxTurns: boolean;
+  reportsCost: boolean;
+}
+
+export interface CommandSpec {
+  command: string;
+  args: string[];
+}
+
+/** Turns one vendor's JSON events into ours. Holds state, so create one per run. */
+export type EventParser = (raw: unknown) => AgentEvent[];
+
+/**
+ * Everything Dichestra needs to know about one vendor's CLI. Adapters only describe
+ * the command and translate its output; starting, timing out and killing the process
+ * is shared code in `process.ts`.
+ */
+export interface AgentAdapter {
+  id: string;
+  label: string;
+  capabilities: AgentCapabilities;
+  /** The prompt is sent on stdin, so it must not appear in the arguments. */
+  command(job: AgentJob): CommandSpec;
+  createParser(): EventParser;
+}

@@ -1,0 +1,30 @@
+{
+  "name": "dichestra",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run coding agents from different vendors side by side on one repository.",
+  "type": "module",
+  "bin": {
+    "dichestra": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "pnpm build && vitest run"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "^22.20.8",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
