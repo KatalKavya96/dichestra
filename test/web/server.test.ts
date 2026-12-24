@@ -62,6 +62,10 @@ it("takes a goal from the first message to the user's branch", async () => {
 
   const { entries } = await read("finished");
   const merge = entries.find(({ type }) => type === "merge_finished");
+  // Compared as a whole, so that a failure shows the reason.
+  expect(merge?.data).toMatchObject({
+    verdicts: ["api", "docs"].map((id) => ({ id, status: "merged", reason: "" })),
+  });
   const { commit } = (merge as { data: { result: { commit: string } } }).data.result;
   expect((await call("GET", `runs/${runId}/diff?thread=api`)).text).toContain("+GET /health");
   expect((await call("GET", `runs/${runId}/diff?thread=integration`)).text).toContain("+Health");
