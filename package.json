@@ -1,6 +1,6 @@
 {
   "name": "dichestra",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Run coding agents from different vendors side by side on one repository.",
   "type": "module",
@@ -29,8 +29,10 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "better-sqlite3": "13.2.0",
+    "openai": "^7.82.1",
     "zod": "4.6.7"
   },
   "pnpm": {

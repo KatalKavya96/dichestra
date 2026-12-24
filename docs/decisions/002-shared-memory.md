@@ -58,5 +58,4 @@ second would follow the first, and agreement between them would mean little.
 
 - An agent that has finished cannot be woken by a message. Sending to it is refused, and messages
   it never read are counted in the report. Resuming agents comes with the merge pipeline.
-- Facts are stored as written. Secrets are not redacted until phase 3.
 - Search matches words, not meaning. Move to embeddings if real runs show missed facts.

@@ -1,4 +1,5 @@
 import path from "node:path";
+import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ConflictError, InvalidRequestError, MemoryStore } from "../../src/memory/store.js";
 import { tempDir } from "../helpers.js";
@@ -35,6 +36,25 @@ describe("tasks", () => {
       InvalidRequestError,
     );
   });
+});
+
+it("upgrades a database from the previous version and keeps its data", async () => {
+  const file = path.join(await tempDir(), "memory.db");
+  const current = new MemoryStore(file);
+  current.addFact("r1", "claude", { content: "Ports start at 4000", source: "config.ts" });
+  current.createTask("r1", "Build it", "claude");
+  current.close();
+  // Version 1 is the same, without this column.
+  const old = new Database(file);
+  old.exec("ALTER TABLE task DROP COLUMN owns");
+  old.pragma("user_version = 1");
+  old.close();
+
+  const upgraded = new MemoryStore(file);
+  expect(upgraded.searchFacts("ports")).toHaveLength(1);
+  expect(upgraded.listTasks("r1")).toMatchObject([{ title: "Build it", owns: [] }]);
+  expect(upgraded.createTask("r2", "More", "codex", ["src"]).owns).toEqual(["src"]);
+  upgraded.close();
 });
 
 describe("facts", () => {

@@ -53,6 +53,17 @@ it("records who wrote from the token, not from what the caller says", async () =
   expect(events).toEqual([["codex", "fact_added"]]);
 });
 
+it("removes secrets before storing what an agent shares", async () => {
+  const { connect, store } = await setup();
+  const { call } = await connect("claude");
+  const key = `sk-ant-${"a".repeat(30)}`;
+  await call("fact_add", { content: `The key is ${key}`, source: "config" });
+  await call("message_send", { to: "codex", kind: "fyi", summary: `Use ${key}` });
+  expect(JSON.stringify([store.searchFacts(""), store.readMessages("r1", "codex")])).not.toContain(
+    key,
+  );
+});
+
 it("tells the agent about a conflict so that it can retry", async () => {
   const { connect, store } = await setup();
   store.createTask("r1", "Build it", "claude");

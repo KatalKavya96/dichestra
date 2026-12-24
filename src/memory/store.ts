@@ -12,6 +12,8 @@ export interface Task {
   id: number;
   title: string;
   owner: string;
+  /** Paths this task may change. Empty means it was not limited. */
+  owns: string[];
   status: TaskStatus;
   note: string;
   /** Goes up by one on every change. A writer must name the revision it read. */
@@ -64,17 +66,18 @@ export class MemoryStore {
     this.db.close();
   }
 
-  createTask(runId: string, title: string, owner: string): Task {
+  createTask(runId: string, title: string, owner: string, owns: string[] = []): Task {
     const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO task (run_id, title, owner) VALUES (?, ?, ?)")
-      .run(runId, title, owner);
+      .prepare("INSERT INTO task (run_id, title, owner, owns) VALUES (?, ?, ?, ?)")
+      .run(runId, title, owner, JSON.stringify(owns));
     return this.getTask(runId, Number(lastInsertRowid));
   }
 
   listTasks(runId: string): Task[] {
-    return this.db
+    const rows = this.db
       .prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE run_id = ? ORDER BY id`)
-      .all(runId) as Task[];
+      .all(runId) as TaskRow[];
+    return rows.map(toTask);
   }
 
   /** Changes a task only if nobody has changed it since the caller read it. */
@@ -198,9 +201,9 @@ export class MemoryStore {
   private getTask(runId: string, id: number): Task {
     const task = this.db
       .prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE run_id = ? AND id = ?`)
-      .get(runId, id) as Task | undefined;
+      .get(runId, id) as TaskRow | undefined;
     if (!task) throw new InvalidRequestError(`There is no task ${id} in this run`);
-    return task;
+    return toTask(task);
   }
 
   private migrate(): void {
@@ -210,18 +213,25 @@ export class MemoryStore {
         throw new Error("This project's memory was written by a newer version of Dichestra");
       }
       if (version < 1) this.db.exec(SCHEMA_V1);
+      if (version < 2) this.db.exec(SCHEMA_V2);
       this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
     });
     upgrade.immediate();
   }
 }
 
-const TASK_COLUMNS = "id, title, owner, status, note, revision";
+type TaskRow = Omit<Task, "owns"> & { owns: string };
+
+function toTask(row: TaskRow): Task {
+  return { ...row, owns: JSON.parse(row.owns) as string[] };
+}
+
+const TASK_COLUMNS = "id, title, owner, owns, status, note, revision";
 const FACT_COLUMNS =
   "fact.id, fact.content, fact.source, fact.author, fact.run_id AS runId, fact.supersedes";
 const IS_CURRENT = "NOT EXISTS (SELECT 1 FROM fact newer WHERE newer.supersedes = fact.id)";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const SCHEMA_V1 = `
   CREATE TABLE task (
     id INTEGER PRIMARY KEY,
@@ -257,3 +267,5 @@ const SCHEMA_V1 = `
   );
   CREATE INDEX message_inbox ON message (run_id, recipient, id);
 `;
+
+const SCHEMA_V2 = "ALTER TABLE task ADD COLUMN owns TEXT NOT NULL DEFAULT '[]'";

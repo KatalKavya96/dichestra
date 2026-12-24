@@ -7,6 +7,7 @@ import { EventLog } from "./event-log.js";
 import { brief } from "./memory/briefing.js";
 import { type MemoryEvent, MemoryServer } from "./memory/server.js";
 import { MemoryStore } from "./memory/store.js";
+import { filesOutside } from "./ownership.js";
 import {
   addWorktree,
   type Changes,
@@ -28,6 +29,23 @@ export interface ThreadSpec {
   adapter: AgentAdapter;
   prompt: string;
   model?: string;
+  /** What the board calls the task. Defaults to the prompt. */
+  title?: string;
+  /** Paths this thread may change. Changes elsewhere are reported, not prevented. */
+  owns?: string[];
+}
+
+/** The identity and log of a run, for callers that record events before the agents start. */
+export interface RunSession {
+  runId: string;
+  dir: string;
+  log: EventLog;
+}
+
+export function startRun(repo: string): RunSession {
+  const runId = createRunId();
+  const dir = path.join(repo, STATE_DIR, "runs", runId);
+  return { runId, dir, log: new EventLog(path.join(dir, "events.jsonl")) };
 }
 
 export interface RunOptions {
@@ -40,6 +58,7 @@ export interface RunOptions {
    */
   shareMemory?: boolean;
   baseRef?: string;
+  session?: RunSession;
   signal?: AbortSignal;
   onEvent?: (threadId: string, event: AgentEvent | MemoryEvent) => void;
 }
@@ -49,6 +68,8 @@ export interface ThreadReport extends AgentOutcome {
   agent: string;
   worktree: Worktree;
   files: string[];
+  /** Changed files that the thread did not own. */
+  outsideOwnership: string[];
   patchFile: string;
   /** Messages that arrived but that the agent never read. */
   unreadMessages: number;
@@ -73,9 +94,7 @@ export async function run(options: RunOptions): Promise<RunReport> {
   await excludeStateDir(repo);
   const uncommittedChanges = await hasUncommittedChanges(repo);
 
-  const runId = createRunId();
-  const runDir = path.join(repo, STATE_DIR, "runs", runId);
-  const log = new EventLog(path.join(runDir, "events.jsonl"));
+  const { runId, dir: runDir, log } = options.session ?? startRun(repo);
   log.append(null, "run_started", { schemaVersion: 1, runId, baseCommit, limits });
 
   const worktrees = await addWorktrees(repo, runId, baseCommit, threads);
@@ -130,9 +149,11 @@ export async function run(options: RunOptions): Promise<RunReport> {
         outcome = { ...outcome, status: "failed", text: `Could not collect changes: ${reason}` };
       }
       await writeFile(patchFile, changes.patch);
+      const outsideOwnership = thread.owns ? filesOutside(thread.owns, changes.files) : [];
       log.append(thread.id, "thread_finished", {
         ...outcome,
         files: changes.files,
+        outsideOwnership,
         patchFile,
         unreadMessages,
       });
@@ -142,6 +163,7 @@ export async function run(options: RunOptions): Promise<RunReport> {
         agent: thread.adapter.label,
         worktree,
         files: changes.files,
+        outsideOwnership,
         patchFile,
         unreadMessages,
       };
@@ -164,7 +186,9 @@ async function openMemory(
 ) {
   const store = new MemoryStore(memoryFile(repo));
   try {
-    for (const thread of threads) store.createTask(runId, thread.prompt, thread.id);
+    for (const thread of threads) {
+      store.createTask(runId, thread.title ?? thread.prompt, thread.id, thread.owns);
+    }
     const tasks = store.listTasks(runId);
     const prompts = new Map(
       threads.map(({ id, prompt }) => {
