@@ -2,7 +2,7 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 7 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+**Status: phase 8 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
 approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
 they share a task board, facts and messages. Finished work is checked, reviewed by someone else and
 merged onto a branch of its own. You decide whether it goes into yours.
@@ -36,6 +36,14 @@ The same works in the terminal, without a browser:
 ```sh
 dichestra goal "Validate input on the signup route, and test it"
 ```
+
+### Arrange the panels
+
+"Panels" at the top right has layouts for different moments, such as "Watch the agents", which shows the
+task board and what each agent is doing. Panels can also be dragged, split, resized and closed. F6 goes
+to the next panel, and Delete closes the one whose tab has the focus.
+
+![The task board above the panels of six agents at work. Sample data.](docs/watch.png)
 
 ### Look back at a run
 

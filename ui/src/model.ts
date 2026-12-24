@@ -99,6 +99,8 @@ export interface Runs {
 
 export const NO_RUNS: Runs = { order: [], byId: {} };
 
+export const newestRun = ({ order, byId }: Runs): Run | undefined => byId[order.at(-1) ?? ""];
+
 const ENDED: RunStatus[] = ["done", "cancelled", "failed", "interrupted"];
 export const hasEnded = (run: Run) => ENDED.includes(run.status);
 
@@ -311,8 +313,8 @@ function addUsage(run: Run, name: string, usage: Usage | null, costUsd: number |
 }
 
 /** What waits for the user, most urgent first. Only the newest run can still need them. */
-export function waitingForUser({ order, byId }: Runs): { run: Run; kind: "plan" | "result" }[] {
-  const run = byId[order.at(-1) ?? ""];
+export function waitingForUser(runs: Runs): { run: Run; kind: "plan" | "result" }[] {
+  const run = newestRun(runs);
   if (!run) return [];
   if (run.status === "awaiting_plan") return [{ run, kind: "plan" }];
   if (hasEnded(run) && run.merge?.result && !run.acceptedInto) return [{ run, kind: "result" }];

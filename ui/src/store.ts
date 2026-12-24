@@ -21,6 +21,10 @@ interface State {
   project: Project | undefined;
   team: TeamView | undefined;
   connection: "connecting" | "live" | "reconnecting" | "refused";
+  /** The goal being typed. Here, so that it survives closing or rearranging the chat. */
+  draft: string;
+  /** Brings back the panels as they were before the last one was closed. */
+  undo: { text: string; restore: () => void } | undefined;
   /** The last request that went wrong, shown until it is dismissed. */
   problem: string | undefined;
 }
@@ -33,6 +37,8 @@ export const useStore = create<State>(() => ({
   project: undefined,
   team: undefined,
   connection: "connecting",
+  draft: "",
+  undo: undefined,
   problem: undefined,
 }));
 

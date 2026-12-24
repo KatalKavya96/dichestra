@@ -4,10 +4,15 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import axe from "axe-core";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { scriptedModel } from "../coordinator/helpers.js";
 import { PLAN, startServer } from "./helpers.js";
+
+interface Window {
+  axe: typeof axe;
+}
 
 const executablePath = [
   process.env.CHROME_PATH,
@@ -39,9 +44,22 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     await page.goto(url);
     return { page, problems };
   }
-  const shoot = async (page: Page, name: string) => {
+  /** Checks a page for barriers in both color schemes, and keeps a picture of it if asked to. */
+  const inspect = async (page: Page, name: string) => {
+    await page.evaluate(axe.source);
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      const { violations } = await page.evaluate(() => (globalThis as unknown as Window).axe.run());
+      const found = violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`);
+      expect(found, `${name}, ${colorScheme}`).toEqual([]);
+    }
     const dir = process.env.SCREENSHOTS;
     if (dir) await page.screenshot({ path: path.join(dir, `${name}.png`) });
+  };
+
+  const choose = async (page: Page, name: string) => {
+    await page.getByRole("button", { name: "Panels" }).click();
+    await page.locator(".menu").getByRole("button", { name, exact: true }).click();
   };
 
   it("runs a goal without the terminal", async () => {
@@ -58,13 +76,13 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     await page.getByText("What should change in").waitFor();
     // The secret must not stay in the address bar.
     expect(page.url()).not.toContain("#");
-    await shoot(page, "1-welcome");
+    await inspect(page, "1-welcome");
 
     await page.getByLabel("Goal").fill("Add a health endpoint");
     await page.keyboard.press("Enter");
     const chat = page.locator(".chat");
     await chat.getByText("Build the API and describe it").waitFor();
-    await shoot(page, "2-plan");
+    await inspect(page, "2-plan");
     await chat.getByRole("button", { name: "Start 2 tasks" }).click();
 
     const accept = chat.getByRole("button", { name: "Merge into my branch" });
@@ -77,10 +95,10 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
 
     await chat.getByRole("button", { name: "Add the endpoint" }).click();
     await page.locator(".events").getByText("Adding the route").waitFor();
-    await shoot(page, "3-thread");
+    await inspect(page, "3-thread");
     await chat.getByRole("button", { name: "View all changes" }).click();
     await page.locator(".diff .add").getByText("GET /health").waitFor();
-    await shoot(page, "4-diff");
+    await inspect(page, "4-diff");
 
     await accept.click();
     await chat.getByText("Merged into main.").waitFor();
@@ -109,7 +127,7 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     const trace = page.locator(".trace");
     await trace.getByRole("button", { name: /^read_file app.txt/ }).click();
     await trace.locator("pre", { hasText: "one" }).first().waitFor();
-    await shoot(page, "5-trace");
+    await inspect(page, "5-trace");
     expect(await trace.locator(".trace-row.is-wait").innerText()).toContain("Waiting for you");
 
     // At the moment the plan arrived, it was open and nothing had been built.
@@ -120,7 +138,7 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     expect(await chat.locator(".thread-card").count()).toBe(0);
     // What is over cannot be decided again.
     expect(await page.getByRole("button", { name: "Start 2 tasks" }).count()).toBe(0);
-    await shoot(page, "6-replay");
+    await inspect(page, "6-replay");
 
     await page.getByLabel("Speed").selectOption("20");
     await page.getByRole("button", { name: "Play", exact: true }).click();
@@ -135,12 +153,12 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
   it("shows each vendor's own numbers in a tab of its own", async () => {
     const { server } = await startServer(scriptedModel([]).model);
     const { page, problems } = await open(server.url);
-    await page.getByLabel("Panels").selectOption({ label: "Accounts" });
+    await choose(page, "Accounts");
     const accounts = page.locator(".accounts");
     await accounts.getByText("It has not reported any yet").waitFor();
     await accounts.getByRole("tab", { name: "Claude Code" }).press("ArrowRight");
     await accounts.getByText("34% used").waitFor();
-    await shoot(page, "7-accounts");
+    await inspect(page, "7-accounts");
     expect(await accounts.getByRole("link").getAttribute("href")).toContain("chatgpt.com");
     expect(problems).toEqual([]);
   });
@@ -185,7 +203,7 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     if (!to) throw new Error("The role is not visible");
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
     await models.locator(".role.is-target", { hasText: "Reviews" }).waitFor();
-    await shoot(page, "8-models");
+    await inspect(page, "8-models");
     await page.mouse.up();
     await reviews.getByText("large").waitFor();
 
@@ -235,17 +253,55 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     const { server } = await startServer(scriptedModel([]).model);
     const { page, problems } = await open(server.url);
     const groups = page.locator(".dv-groupview");
-    const menu = page.getByLabel("Panels");
     await page.locator(".dv-tab", { hasText: "Usage" }).click();
     expect(await groups.count()).toBe(2);
-    await menu.selectOption({ label: "Move to the next group" });
+    await choose(page, "Move to the next group");
     expect(await groups.count()).toBe(1);
-    await menu.selectOption({ label: "Split below" });
+    await choose(page, "Split below");
     expect(await groups.count()).toBe(2);
-    await menu.selectOption({ label: "Close" });
+    await choose(page, "Close");
     expect(await page.locator(".meter, .dv-tab:has-text('Usage')").count()).toBe(0);
-    await menu.selectOption({ label: "Usage" });
+    await choose(page, "Usage");
     await page.locator(".dv-tab", { hasText: "Usage" }).waitFor();
+    expect(problems).toEqual([]);
+  });
+
+  it("sorts the tasks by progress, and brings back a closed panel", async () => {
+    const { model } = scriptedModel([[["submit_plan", PLAN]], "Both are ready."]);
+    const { server } = await startServer(model);
+    const { page, problems } = await open(server.url);
+    await choose(page, "Tasks");
+    await page.getByLabel("Goal").fill("Add a health endpoint");
+    await page.keyboard.press("Enter");
+    const column = (name: string) => page.locator(".board").getByRole("region", { name });
+    await column("To start").getByText("Add the endpoint").waitFor();
+    await page.getByRole("button", { name: "Start 2 tasks" }).click();
+    await column("Ready").getByText("Add the endpoint").waitFor();
+    await column("Ready").getByText("Describe the endpoint").waitFor();
+
+    await choose(page, "Watch the agents");
+    await page.locator(".events").getByText("Adding the route").waitFor();
+    await inspect(page, "9-watch");
+    expect(await page.getByRole("tab").allInnerTexts()).toEqual(
+      ["Tasks", "api", "docs"].map((name) => expect.stringContaining(name)),
+    );
+
+    // Closing a panel with the keyboard leaves the focus on another one, and can be undone.
+    await page.keyboard.press("F6");
+    await page.keyboard.press("F6");
+    const focused = () => page.locator(":focus").getAttribute("aria-label");
+    expect(await focused()).toBe("api");
+    await page.keyboard.press("Delete");
+    await page.locator(".toast").getByText("Closed “api”").waitFor();
+    expect(["Tasks", "docs"]).toContain(await focused());
+    await page.getByRole("button", { name: "Undo" }).click();
+    await page.getByRole("tab", { name: "api" }).waitFor();
+    expect(await focused()).toBe("api");
+
+    await choose(page, "Review and decide");
+    await page.locator(".diff .add").getByText("GET /health").waitFor();
+    await page.getByRole("button", { name: "Merge into my branch" }).waitFor();
+    await inspect(page, "10-decide");
     expect(problems).toEqual([]);
   });
 

@@ -5,6 +5,7 @@ import { openDiff } from "../dock.js";
 import type { ThreadItem } from "../model.js";
 import { describe } from "../parts/describe.js";
 import { count } from "../parts/result-card.js";
+import { useFollow } from "../parts/scroll.js";
 import { Status } from "../parts/status.js";
 import { useStore } from "../store.js";
 
@@ -51,21 +52,22 @@ export function ThreadPanel({ params }: IDockviewPanelProps<ThreadParams>) {
 /** Draws only the lines in view, so a thread with thousands of events stays fast. */
 function EventList({ items }: { items: ThreadItem[] }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
+  const { follow, onScroll } = useFollow(scroller);
   const list = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => 34,
-    getItemKey: (index) => items[index]?.seq ?? index,
+    // The log only grows, so the position of a line is a good key. A function made from
+    // `items` would be a new one each time, and make it measure the whole list again.
     overscan: 12,
+    // Otherwise each list is drawn on its own after a scroll, and the next one's look at its
+    // height then makes the browser lay out the page again: six times per frame.
+    useFlushSync: false,
   });
   const size = list.getTotalSize();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new size is the reason to scroll
-  useEffect(() => {
-    const element = scroller.current;
-    if (element && following.current) element.scrollTop = element.scrollHeight;
-  }, [size]);
+  useEffect(follow, [size]);
 
   return (
     <div
@@ -76,9 +78,7 @@ function EventList({ items }: { items: ThreadItem[] }) {
       role="log"
       aria-live="off"
       aria-label="Events"
-      onScroll={({ currentTarget: { scrollTop, scrollHeight, clientHeight } }) => {
-        following.current = scrollHeight - scrollTop - clientHeight < 40;
-      }}
+      onScroll={onScroll}
     >
       <div style={{ height: size, position: "relative" }}>
         {list.getVirtualItems().map(({ index, key, start }) => {
