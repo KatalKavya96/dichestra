@@ -17,7 +17,21 @@ export function claudeCodeAdapter(binary = "claude"): AgentAdapter {
       ];
       if (job.model) args.push("--model", job.model);
       if (job.limits.maxTurns !== undefined) args.push("--max-turns", String(job.limits.maxTurns));
-      return { command: binary, args };
+      if (!job.mcp) return { command: binary, args };
+
+      const { name, url, token } = job.mcp;
+      const server = {
+        type: "http",
+        url,
+        // Otherwise the tools hide behind Claude Code's tool search, and it may never look.
+        alwaysLoad: true,
+        // Claude Code fills this in from the environment.
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: not a JavaScript template
+        headers: { Authorization: "Bearer ${DICHESTRA_TOKEN}" },
+      };
+      args.push("--mcp-config", JSON.stringify({ mcpServers: { [name]: server } }));
+      args.push("--allowedTools", `mcp__${name}`);
+      return { command: binary, args, env: { DICHESTRA_TOKEN: token } };
     },
     createParser: () => parseClaudeEvent,
   };

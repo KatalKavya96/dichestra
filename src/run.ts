@@ -4,6 +4,9 @@ import path from "node:path";
 import { type AgentOutcome, type RunAgentOptions, runAgent } from "./agents/process.js";
 import type { AgentAdapter, AgentEvent, AgentJob, AgentLimits } from "./agents/types.js";
 import { EventLog } from "./event-log.js";
+import { brief } from "./memory/briefing.js";
+import { type MemoryEvent, MemoryServer } from "./memory/server.js";
+import { MemoryStore } from "./memory/store.js";
 import {
   addWorktree,
   type Changes,
@@ -17,6 +20,9 @@ import {
   type Worktree,
 } from "./worktree.js";
 
+/** Facts put in the prompt up front. Agents search for the rest. */
+const BRIEFING_FACTS = 5;
+
 export interface ThreadSpec {
   id: string;
   adapter: AgentAdapter;
@@ -28,9 +34,14 @@ export interface RunOptions {
   cwd: string;
   threads: ThreadSpec[];
   limits: AgentLimits;
+  /**
+   * Lets the agents share memory. Leave it off when they compete on one task: attempts
+   * that can see each other are no longer independent.
+   */
+  shareMemory?: boolean;
   baseRef?: string;
   signal?: AbortSignal;
-  onEvent?: (threadId: string, event: AgentEvent) => void;
+  onEvent?: (threadId: string, event: AgentEvent | MemoryEvent) => void;
 }
 
 export interface ThreadReport extends AgentOutcome {
@@ -39,6 +50,8 @@ export interface ThreadReport extends AgentOutcome {
   worktree: Worktree;
   files: string[];
   patchFile: string;
+  /** Messages that arrived but that the agent never read. */
+  unreadMessages: number;
 }
 
 export interface RunReport {
@@ -66,13 +79,23 @@ export async function run(options: RunOptions): Promise<RunReport> {
   log.append(null, "run_started", { schemaVersion: 1, runId, baseCommit, limits });
 
   const worktrees = await addWorktrees(repo, runId, baseCommit, threads);
+  const memory = options.shareMemory
+    ? await openMemory(repo, runId, threads, (id, event) => {
+        log.append(id, event.type, event);
+        onEvent?.(id, event);
+      }).catch(async (error: unknown) => {
+        for (const worktree of worktrees) await removeWorktree(repo, worktree);
+        throw error;
+      })
+    : undefined;
 
   const reports = await Promise.all(
     threads.map(async (thread, index): Promise<ThreadReport> => {
       const worktree = worktrees[index] as Worktree;
+      const prompt = memory?.prompts.get(thread.id) ?? thread.prompt;
       log.append(thread.id, "thread_started", {
         agent: thread.adapter.id,
-        prompt: thread.prompt,
+        prompt,
         model: thread.model ?? null,
         worktree,
       });
@@ -87,11 +110,14 @@ export async function run(options: RunOptions): Promise<RunReport> {
         });
       }
 
-      const job: AgentJob = { prompt: thread.prompt, cwd: worktree.path, limits };
+      const job: AgentJob = { prompt, cwd: worktree.path, limits };
       if (thread.model) job.model = thread.model;
+      if (memory) job.mcp = { name: "dichestra", ...memory.server.connection(thread.id) };
       const agentOptions: RunAgentOptions = { onEvent: emit };
       if (signal) agentOptions.signal = signal;
       let outcome = await runAgent(thread.adapter, job, agentOptions);
+      memory?.server.finish(thread.id);
+      const unreadMessages = memory?.server.unread(thread.id) ?? 0;
 
       // Collected for failed runs too: partial work is still worth seeing.
       const patchFile = path.join(runDir, `${thread.id}.patch`);
@@ -104,7 +130,12 @@ export async function run(options: RunOptions): Promise<RunReport> {
         outcome = { ...outcome, status: "failed", text: `Could not collect changes: ${reason}` };
       }
       await writeFile(patchFile, changes.patch);
-      log.append(thread.id, "thread_finished", { ...outcome, files: changes.files, patchFile });
+      log.append(thread.id, "thread_finished", {
+        ...outcome,
+        files: changes.files,
+        patchFile,
+        unreadMessages,
+      });
       return {
         ...outcome,
         id: thread.id,
@@ -112,13 +143,50 @@ export async function run(options: RunOptions): Promise<RunReport> {
         worktree,
         files: changes.files,
         patchFile,
+        unreadMessages,
       };
     }),
   );
 
+  await memory?.close();
+
   const overlaps = findOverlaps(reports);
   log.append(null, "run_finished", { overlaps });
   return { runId, baseCommit, uncommittedChanges, logFile: log.file, threads: reports, overlaps };
+}
+
+/** Opens the project's memory for a run and puts each thread's task on the board. */
+async function openMemory(
+  repo: string,
+  runId: string,
+  threads: ThreadSpec[],
+  onEvent: (threadId: string, event: MemoryEvent) => void,
+) {
+  const store = new MemoryStore(memoryFile(repo));
+  try {
+    for (const thread of threads) store.createTask(runId, thread.prompt, thread.id);
+    const tasks = store.listTasks(runId);
+    const prompts = new Map(
+      threads.map(({ id, prompt }) => {
+        const facts = store.searchFacts(prompt, BRIEFING_FACTS);
+        return [id, brief({ thread: id, tasks, facts, prompt })];
+      }),
+    );
+    const ids = threads.map((thread) => thread.id);
+    const server = await MemoryServer.start({ store, runId, threads: ids, onEvent });
+    const close = async () => {
+      await server.close();
+      store.close();
+    };
+    return { server, prompts, close };
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}
+
+export function memoryFile(repo: string): string {
+  return path.join(repo, STATE_DIR, "memory.db");
 }
 
 /** Creates all worktrees before any agent starts, and undoes them if one fails. */

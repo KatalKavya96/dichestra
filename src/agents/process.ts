@@ -44,11 +44,16 @@ export async function runAgent(
   if (signal?.aborted) return finish("cancelled", "Cancelled before it started");
 
   const parse = adapter.createParser();
-  const { command, args } = adapter.command(job);
+  const { command, args, env = {} } = adapter.command(job);
 
   // `detached` makes the agent the leader of its own process group, so stopping it
   // also stops the shells and test runners it started.
-  const child = spawn(command, args, { cwd: job.cwd, detached: true, stdio: "pipe" });
+  const child = spawn(command, args, {
+    cwd: job.cwd,
+    env: { ...process.env, ...env, ...bypassProxyLocally() },
+    detached: true,
+    stdio: "pipe",
+  });
 
   let result: ResultEvent | undefined;
   let stopReason: "timed_out" | "cancelled" | undefined;
@@ -141,4 +146,11 @@ function startError(command: string, error: Error): string {
   return (error as NodeJS.ErrnoException).code === "ENOENT"
     ? `Could not find "${command}". Is it installed and on your PATH?`
     : `Could not start "${command}": ${error.message}`;
+}
+
+/** The memory server is on this machine, so a configured web proxy must not get its traffic. */
+function bypassProxyLocally(): Record<string, string> {
+  const current = process.env.NO_PROXY ?? process.env.no_proxy;
+  const value = current ? `${current},127.0.0.1` : "127.0.0.1";
+  return { NO_PROXY: value, no_proxy: value };
 }

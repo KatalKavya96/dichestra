@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 // Stands in for a real agent CLI. The prompt it reads on stdin is a JSON script:
-// { write?: {path: text}, commit?: true, emit?: [events], stderr?, child?: true, hang?: true, exit?: n }
+// { mcp?: [[tool, args]], write?: {path: text}, commit?: true, emit?: [events], stderr?, child?: true, hang?: true, exit?: n }
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
-const script = JSON.parse(input);
+// The script is the task, which comes last, after any briefing.
+const script = JSON.parse(input.trim().split("\n").at(-1));
+
+if (script.mcp) await callTools(script.mcp);
 
 for (const [file, text] of Object.entries(script.write ?? {})) writeFileSync(file, text);
 if (script.commit) {
@@ -33,3 +38,21 @@ if (script.child || script.hang) {
 }
 if (script.hang) setInterval(() => {}, 1000);
 else process.exit(script.exit ?? 0);
+
+/** Calls memory tools the way each real CLI is told to, and saves the answers. */
+async function callTools(calls) {
+  const args = process.argv.slice(2).join(" ");
+  const url = args.match(/http:\/\/127\.0\.0\.1:\d+\/mcp/)[0];
+  const headers = { Authorization: `Bearer ${process.env.DICHESTRA_TOKEN}` };
+  const client = new Client({ name: "fake", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }),
+  );
+  const answers = [];
+  for (const [name, input] of calls) {
+    const result = await client.callTool({ name, arguments: input });
+    answers.push(JSON.parse(result.content[0].text));
+  }
+  await client.close();
+  writeFileSync("answers.json", JSON.stringify(answers));
+}
