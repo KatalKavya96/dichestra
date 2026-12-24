@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { api } from "../api.js";
-import { openDiff, openThread, openTrace } from "../dock.js";
+import { openDiff, openThread, openTrace, showPanel } from "../dock.js";
 import { type ChatItem, hasEnded, type Run } from "../model.js";
 import { describe } from "../parts/describe.js";
 import { PlanCard } from "../parts/plan-card.js";
@@ -51,13 +51,22 @@ export function ChatPanel() {
 
 function Welcome() {
   const project = useStore((state) => state.project);
-  if (!project) return null;
+  const team = useStore((state) => state.team);
+  if (!project || !team) return null;
+  const working = team.agents.filter(({ on }) => on).map(({ label }) => label);
   return (
     <div className="welcome">
       <h1>What should change in {project.name}?</h1>
       <p>
-        The coordinator reads the code and proposes a plan. {project.agents.join(" and ")} start
-        when you approve it, and nothing reaches your branch until you say so.
+        The coordinator reads the code and proposes a plan. {working.join(" and ")}{" "}
+        {working.length === 1 ? "starts" : "start"} when you approve it, and nothing reaches your
+        branch until you say so.
+      </p>
+      {team.problem && <p className="caution">{team.problem}.</p>}
+      <p>
+        <button type="button" className="link" onClick={() => showPanel("models")}>
+          Choose who plans, builds and reviews
+        </button>
       </p>
     </div>
   );

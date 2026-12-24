@@ -2,9 +2,9 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 6 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+**Status: phase 7 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
 approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
-they share a task board, facts and messages. Finished work is checked, reviewed by the other agent and
+they share a task board, facts and messages. Finished work is checked, reviewed by someone else and
 merged onto a branch of its own. You decide whether it goes into yours.
 
 ![The chat with a plan and two tasks in review, next to one agent's events and the usage so far. Sample data.](docs/interface.png)
@@ -89,10 +89,22 @@ do not share memory in that mode, and nothing is merged. See
 
 The agents use your own accounts, so a run costs whatever that work normally costs you.
 
-### Choosing the coordinator
+### Choose who does what
 
-The default is `anthropic/claude-opus-5-6`. Anthropic only offers it to organizations with 30-day
-data retention. Choose another with `--coordinator <provider>/<model>`:
+The "Models" panel shows three roles. Drag a model or an agent onto one, or use the buttons:
+
+- **Plans:** the coordinator's model. The default is `anthropic/claude-opus-5-6`, which Anthropic only
+  offers to organizations with 30-day data retention.
+- **Builds:** Claude Code and Codex, each with a model of your choice, or switched off.
+- **Reviews:** the agents review each other, or one agent or model reviews everything.
+
+![The "Models" panel next to a finished goal that a third model reviewed. Sample data.](docs/models.png)
+
+A model first gets a tiny task, to see that it can call tools. Your choice is saved for the project and
+used by all commands. `--coordinator`, `--reviewer`, `--claude-model` and `--codex-model` change it for
+one run.
+
+### Add your keys
 
 | Provider     | Key                  |
 | ------------ | -------------------- |
@@ -103,12 +115,16 @@ data retention. Choose another with `--coordinator <provider>/<model>`:
 | `qwen`       | `DASHSCOPE_API_KEY`  |
 | `openrouter` | `OPENROUTER_API_KEY` |
 
-For anything else that speaks OpenAI's protocol, such as a local model, add an address:
-`--coordinator openai/<model> --coordinator-url http://localhost:11434/v1`.
-
-**If you use Claude Code with a subscription, set `DICHESTRA_API_KEY` instead of
+**If you use Claude Code with a subscription, set `DICHESTRA_ANTHROPIC_API_KEY` instead of
 `ANTHROPIC_API_KEY`.** Claude Code prefers an `ANTHROPIC_API_KEY` it finds, and would bill its work to
-that key. `DICHESTRA_API_KEY` works for every provider and is never passed to the agents.
+that key. `DICHESTRA_` works in front of every name in the table, and the agents never get such a key.
+
+### Add a provider
+
+Most other vendors, and programs such as Ollama that run models on your own machine, copy OpenAI's
+protocol. "Add a provider" at the end of the "Models" panel needs only a name, an address and the name
+of the environment variable with the key. The key itself is not saved. Your providers are kept in
+`~/.config/dichestra/providers.json` and work in all your projects.
 
 ## What a run leaves behind
 
@@ -118,6 +134,7 @@ Everything is under `.dichestra/` in the target repository, which git is told to
 | -------------------------- | --------------------------------------------------- |
 | `memory.db`                | What the project remembers, across runs             |
 | `layout.json`              | How you arranged the panels in the browser          |
+| `team.json`                | Who plans, builds and reviews in this project       |
 | `runs/<run>/events.jsonl`  | Every event from every agent, in order              |
 | `runs/<run>/<agent>.patch` | Everything that agent changed since the base commit |
 | `wt/<run>/<agent>/`        | The agent's checkout, on branch `dx/<run>/<agent>`  |
@@ -153,6 +170,7 @@ only if you say yes at the end. To take the first version of one agent's work in
 cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, sums up
         │    └─ models/     Anthropic and OpenAI-compatible APIs
         ├─ web/             serves the interface in ui/ and streams the log to it
+        ├─ team/            who has which role, and the providers you added
         ├─ usage/           asks each vendor about your account
         ├─ pipeline/        checks in containers, reviews, one-at-a-time merges
         └─ run.ts ─┬─ worktree.ts         one worktree per agent, same base commit

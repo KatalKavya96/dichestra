@@ -6,6 +6,7 @@ import { ApprovalsPanel } from "./panels/approvals.js";
 import { ChatPanel } from "./panels/chat.js";
 import { DiffPanel } from "./panels/diff.js";
 import { MeterPanel } from "./panels/meter.js";
+import { ModelsPanel } from "./panels/models.js";
 import { ThreadPanel } from "./panels/thread.js";
 import { TracePanel } from "./panels/trace.js";
 
@@ -20,12 +21,14 @@ const components = {
   diff: DiffPanel,
   trace: TracePanel,
   accounts: AccountsPanel,
+  models: ModelsPanel,
 };
 
 export const FIXED_PANELS = {
   chat: "Chat",
   approvals: "Needs you",
   meter: "Usage",
+  models: "Models",
   accounts: "Accounts",
 } as const;
 export type FixedPanel = keyof typeof FIXED_PANELS;

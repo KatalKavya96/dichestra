@@ -35,8 +35,8 @@ export function ResultCard({ run }: { run: Run }) {
       {result && (
         <p className={checked ? "quiet" : "caution"}>
           {checked
-            ? "Your project's check passed on the merged work, and another agent reviewed each change."
-            : "Nothing was tested, because the project has no dichestra.json. Another agent reviewed each change."}
+            ? "Your project's check passed on the merged work, and each change was reviewed."
+            : "Nothing was tested, because the project has no dichestra.json. Each change was reviewed."}
         </p>
       )}
       {leftOut.length > 0 && (

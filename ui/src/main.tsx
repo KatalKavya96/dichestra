@@ -21,6 +21,10 @@ import { connect, stopReplay, useStore } from "./store.js";
 function App() {
   const connection = useStore((state) => state.connection);
   useEffect(() => {
+    api.team().then(
+      (team) => useStore.setState({ team }),
+      () => {},
+    );
     api.project().then(
       (project) => {
         document.title = `${project.name} · Dichestra`;

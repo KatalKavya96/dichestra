@@ -8,6 +8,7 @@ import {
 import { git } from "../git.js";
 import type { MergeReport } from "../pipeline/pipeline.js";
 import { startRun } from "../run.js";
+import type { Members, Team } from "../team/team.js";
 import { isInCheckout, mergeIntoCheckout, STATE_DIR } from "../worktree.js";
 import type { Hub } from "./hub.js";
 
@@ -21,10 +22,9 @@ export class RequestError extends Error {
   }
 }
 
-export type SessionOptions = Pick<
-  CoordinateOptions,
-  "model" | "agents" | "limits" | "merge" | "baseRef"
->;
+export interface SessionOptions extends Pick<CoordinateOptions, "limits" | "merge" | "baseRef"> {
+  team: Team;
+}
 
 interface ActiveRun {
   runId: string;
@@ -46,6 +46,13 @@ export class ChatSession {
 
   startGoal(goal: string): { runId: string } {
     if (this.active) throw new RequestError(409, "A goal is already being worked on");
+    const { team, ...options } = this.options;
+    let members: Members;
+    try {
+      members = team.members();
+    } catch (error) {
+      throw new RequestError(409, error instanceof Error ? error.message : String(error));
+    }
     const earlier = this.hub.conversation();
     const session = startRun(this.repo, this.hub.push);
     const { runId } = session;
@@ -53,7 +60,8 @@ export class ChatSession {
     const active: ActiveRun = { runId, controller, done: Promise.resolve() };
     this.active = active;
     active.done = coordinate({
-      ...this.options,
+      ...options,
+      ...members,
       cwd: this.repo,
       goal,
       earlier,

@@ -20,9 +20,12 @@ async function vendor(answer: object) {
   return { seen, address: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-const read = (id: string, options: Partial<AccountOptions>) =>
-  new AccountReader(
-    accountsFor({ provider: "test", claudeLimits: () => undefined, env: {}, ...options }),
+const read = (id: string, options: Partial<AccountOptions>, vendor = true) =>
+  new AccountReader(() =>
+    accountsFor({
+      providers: [{ id, name: id, vendor }],
+      ...{ claudeLimits: () => undefined, env: {}, ...options },
+    }),
   ).read(id);
 
 it("asks Anthropic for the month's cost, which comes in cents", async () => {
@@ -31,7 +34,7 @@ it("asks Anthropic for the month's cost, which comes in cents", async () => {
     ...{ data_refreshed_at: "2026-12-24T10:00:00Z", has_more: false, next_page: null },
   });
   const answer = await read("anthropic", {
-    ...{ provider: "anthropic", env: { ANTHROPIC_ADMIN_KEY: "admin" } },
+    ...{ env: { ANTHROPIC_ADMIN_KEY: "admin" } },
     addresses: { anthropic: address },
   });
   expect(answer).toEqual({
@@ -48,7 +51,7 @@ it("adds up OpenAI's days", async () => {
   });
   const { seen, address } = await vendor({ object: "page", data: [day(1.5), day(0.25)] });
   const answer = await read("openai", {
-    ...{ provider: "openai", env: { OPENAI_ADMIN_KEY: "admin" }, addresses: { openai: address } },
+    ...{ env: { OPENAI_ADMIN_KEY: "admin" }, addresses: { openai: address } },
   });
   expect(answer).toMatchObject({ figures: [{ amount: 1.75 }] });
   expect(seen[0]?.headers.authorization).toBe("Bearer admin");
@@ -58,7 +61,7 @@ it("reads DeepSeek's balance and OpenRouter's use with the coordinator's own key
   const deepseek = await vendor({ balance_infos: [{ currency: "CNY", total_balance: "110.00" }] });
   expect(
     await read("deepseek", {
-      ...{ provider: "deepseek", env: { DEEPSEEK_API_KEY: "k" } },
+      ...{ env: { DEEPSEEK_API_KEY: "k" } },
       addresses: { deepseek: deepseek.address },
     }),
   ).toMatchObject({ figures: [{ name: "Balance left", amount: 110, currency: "CNY" }] });
@@ -66,7 +69,7 @@ it("reads DeepSeek's balance and OpenRouter's use with the coordinator's own key
   const openrouter = await vendor({ data: { usage_monthly: 25.5, limit_remaining: 74.5 } });
   expect(
     await read("openrouter", {
-      ...{ provider: "openrouter", env: { OPENROUTER_API_KEY: "k" } },
+      ...{ env: { OPENROUTER_API_KEY: "k" } },
       addresses: { openrouter: openrouter.address },
     }),
   ).toMatchObject({ figures: [{ amount: 25.5 }, { amount: 74.5 }] });
@@ -74,17 +77,13 @@ it("reads DeepSeek's balance and OpenRouter's use with the coordinator's own key
 
 it("says what is missing instead of showing a number", async () => {
   const missing = (text: string) => ({ missing: expect.stringContaining(text) });
-  expect(await read("anthropic", { provider: "anthropic" })).toEqual(
-    missing("ANTHROPIC_ADMIN_KEY"),
-  );
-  expect(await read("xai", { provider: "xai" })).toEqual(missing("no official way"));
+  expect(await read("anthropic", {})).toEqual(missing("ANTHROPIC_ADMIN_KEY"));
+  expect(await read("xai", {})).toEqual(missing("no official way"));
   expect(await read("claude-code", {})).toEqual(missing("only while it works"));
   expect(await read("codex", { codexBinary: "/nowhere/codex" })).toEqual(missing("Could not find"));
   // The vendor's key must not go to an address that is not the vendor's.
   const env = { ANTHROPIC_ADMIN_KEY: "admin" };
-  expect(await read("anthropic", { provider: "anthropic", customAddress: true, env })).toEqual(
-    missing("address of your own"),
-  );
+  expect(await read("anthropic", { env }, false)).toEqual(missing("You added this provider"));
 });
 
 it("asks Codex itself about its plan", async () => {
@@ -101,7 +100,7 @@ it("asks a vendor once, however many look, and again after a failure is old", as
   onTestFinished(() => void vi.useRealTimers());
   const ask = vi.fn(async () => ({ figures: [], asOf: "now" }));
   ask.mockRejectedValueOnce(new Error("busy"));
-  const reader = new AccountReader([{ id: "a", name: "A", read: ask }]);
+  const reader = new AccountReader(() => [{ id: "a", name: "A", read: ask }]);
   expect(await Promise.all([reader.read("a"), reader.read("a")])).toEqual([
     { missing: "busy" },
     { missing: "busy" },
@@ -117,8 +116,10 @@ it("asks a vendor once, however many look, and again after a failure is old", as
 it("keeps admin keys away from the agents", () => {
   vi.stubEnv("ANTHROPIC_ADMIN_KEY", "a");
   vi.stubEnv("OPENAI_ADMIN_KEY", "b");
+  vi.stubEnv("DICHESTRA_OPENAI_API_KEY", "c");
   onTestFinished(() => void vi.unstubAllEnvs());
   const env = childEnv();
   expect(env.ANTHROPIC_ADMIN_KEY ?? env.OPENAI_ADMIN_KEY).toBeUndefined();
+  expect(env.DICHESTRA_OPENAI_API_KEY).toBeUndefined();
   expect(env.PATH).toBe(process.env.PATH);
 });

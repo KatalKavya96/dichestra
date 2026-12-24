@@ -84,12 +84,10 @@ export function startError(command: string, error: Error): string {
     : `Could not start "${command}": ${error.message}`;
 }
 
-/** Keys that only Dichestra itself may use. The last two can manage a whole organization. */
-const OUR_KEYS = ["DICHESTRA_API_KEY", "ANTHROPIC_ADMIN_KEY", "OPENAI_ADMIN_KEY"];
+/** Keys that only Dichestra itself may use. Admin keys can manage a whole organization. */
+const OUR_KEYS = /^(DICHESTRA_\w*KEY|ANTHROPIC_ADMIN_KEY|OPENAI_ADMIN_KEY)$/;
 
 /** Our environment, without the keys that are not for agents. */
 export function childEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of OUR_KEYS) delete env[name];
-  return env;
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !OUR_KEYS.test(name)));
 }

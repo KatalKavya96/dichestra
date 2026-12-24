@@ -12,14 +12,15 @@ export type AccountAnswer = Reading | { missing: string };
 export class AccountReader {
   private readonly answers = new Map<string, { until: number; answer: Promise<AccountAnswer> }>();
 
-  constructor(private readonly accounts: Account[]) {}
+  /** Which accounts there are changes with the team. */
+  constructor(private readonly accounts: () => Account[]) {}
 
   list(): Pick<Account, "id" | "name" | "page">[] {
-    return this.accounts.map(({ id, name, page }) => ({ id, name, ...(page ? { page } : {}) }));
+    return this.accounts().map(({ id, name, page }) => ({ id, name, ...(page ? { page } : {}) }));
   }
 
   read(id: string): Promise<AccountAnswer> {
-    const account = this.accounts.find((candidate) => candidate.id === id);
+    const account = this.accounts().find((candidate) => candidate.id === id);
     if (!account) return Promise.resolve({ missing: "There is no such account" });
     const known = this.answers.get(id);
     if (known && known.until > Date.now()) return known.answer;

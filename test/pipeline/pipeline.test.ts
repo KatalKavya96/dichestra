@@ -5,8 +5,10 @@ import { claudeCodeAdapter } from "../../src/agents/claude-code.js";
 import { codexAdapter } from "../../src/agents/codex.js";
 import { git } from "../../src/git.js";
 import { Pipeline } from "../../src/pipeline/pipeline.js";
+import type { Reviewer } from "../../src/pipeline/review.js";
 import { run, startRun } from "../../src/run.js";
 import { excludeStateDir } from "../../src/worktree.js";
+import { scriptedModel } from "../coordinator/helpers.js";
 import { claudeResult, codexTurn, FAKE_AGENT, tempRepo } from "../helpers.js";
 
 const limits = { timeoutMs: 10_000 };
@@ -28,6 +30,7 @@ const submits = (...severities: string[]) => ({
 async function mergeRun(
   scripts: { claude?: object; codex?: object },
   config: object | null = noBugs,
+  reviewer?: Reviewer,
 ) {
   const repo = await tempRepo();
   if (config) {
@@ -38,7 +41,7 @@ async function mergeRun(
   const baseCommit = (await git(repo, ["rev-parse", "HEAD"])).trim();
   await excludeStateDir(repo);
   const session = startRun(repo);
-  const pipeline = await Pipeline.open({ repo, baseCommit, session, agents, limits });
+  const pipeline = await Pipeline.open({ repo, baseCommit, session, agents, limits, reviewer });
   const threads = (["claude", "codex"] as const).flatMap((id) => {
     const script = scripts[id];
     if (!script) return [];
@@ -121,6 +124,42 @@ it("does not take silence for approval", async () => {
     expect.stringContaining("Claude Code did not deliver a review"),
   ]);
   expect(merge.result).toBeUndefined();
+});
+
+it("lets a model without a program of its own review, and hides secrets from it", async () => {
+  const key = `sk-${"a".repeat(30)}`;
+  const { model, seen, results } = scriptedModel([
+    [["read_file", { path: "a.txt" }]],
+    [["submit_review", { findings: [finding("blocking")] }]],
+    "Submitted",
+    [["submit_review", { findings: [] }]],
+    "Submitted",
+  ]);
+  const { merge, read } = await mergeRun(
+    { claude: { write: { "a.txt": `${key}\n` }, fix: { write: { "a.txt": "right\n" } } } },
+    noBugs,
+    { api: model },
+  );
+  expect(merge.verdicts).toMatchObject([{ status: "merged" }]);
+  expect(await read("a.txt")).toBe("right\n");
+  // It saw the change itself, and not only the patch.
+  expect(results(1)).toEqual([{ content: "«redacted»\n", isError: false }]);
+  expect(JSON.stringify(seen)).not.toContain(key);
+  expect(merge.extraWork).toMatchObject([
+    { kind: "review", agent: "test/scripted", usage: { inputTokens: 30 }, costUsd: null },
+    { kind: "fix", agent: "Claude Code" },
+    { kind: "review", agent: "test/scripted" },
+  ]);
+});
+
+it("rejects the work when a model fails to review it, or an agent would review its own", async () => {
+  const work = { claude: { write: { "a.txt": "a\n" } } };
+  const silent = { api: scriptedModel(["Looks good to me"]).model };
+  expect((await mergeRun(work, null, silent)).merge.verdicts).toMatchObject([
+    { status: "rejected", reason: expect.stringContaining("submitted nothing") },
+  ]);
+  const itself = await mergeRun(work, null, { adapter: adapters.claude });
+  expect(itself.merge.extraWork).toMatchObject([{ kind: "review", agent: "Codex" }]);
 });
 
 it("lets an agent resolve a conflict, and has the result reviewed", async () => {

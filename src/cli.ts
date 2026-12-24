@@ -5,12 +5,12 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { claudeCodeAdapter } from "./agents/claude-code.js";
 import { codexAdapter } from "./agents/codex.js";
-import type { Agent, AgentEvent, AgentLimits } from "./agents/types.js";
+import type { AgentEvent, AgentLimits } from "./agents/types.js";
 import { type CoordinateResult, coordinate, type PlanDecision } from "./coordinator/coordinate.js";
 import type { Plan } from "./coordinator/plan.js";
 import type { MemoryEvent } from "./memory/server.js";
 import { MemoryStore } from "./memory/store.js";
-import { createModel, DEFAULT_COORDINATOR, providerOf } from "./models/providers.js";
+import { splitName } from "./models/providers.js";
 import { type MergeReport, Pipeline, type PipelineEvent } from "./pipeline/pipeline.js";
 import type { Finding } from "./pipeline/review.js";
 import {
@@ -21,6 +21,8 @@ import {
   type ThreadReport,
   type ThreadSpec,
 } from "./run.js";
+import { ProviderStore } from "./team/provider-store.js";
+import { Team, type TeamChange } from "./team/team.js";
 import { WebServer } from "./web/server.js";
 import {
   excludeStateDir,
@@ -42,8 +44,8 @@ Usage:
                                                      and work independently
   dichestra facts [query]                            show what the project remembers
 
-Except with --both, finished work is checked, reviewed by the other agent and merged onto
-a branch of its own. You decide whether it goes into yours. The check comes from
+Except with --both, finished work is checked, reviewed by someone else and merged onto a
+branch of its own. You decide whether it goes into yours. The check comes from
 dichestra.json, for example {"setup": "npm ci", "check": "npm test", "image": "node:22"}.
 
 Options:
@@ -54,15 +56,21 @@ Options:
   --codex-model <name>      model for Codex
   --coordinator <name>      model that plans, as <provider>/<model>
                             (default anthropic/claude-opus-5-6)
+  --reviewer <name>         who reviews: claude, codex or a model as <provider>/<model>
+                            (default: the agents review each other)
   --coordinator-url <url>   another address for that provider's API
   --yes                     start the agents without asking. Never merges into your branch
   --no-merge                stop when the agents finish
   --port <n>                port for dichestra ui (default: any free one)
   -h, --help                show this help
 
-The coordinator needs an API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
-XAI_API_KEY, DASHSCOPE_API_KEY or OPENROUTER_API_KEY, to match its provider. Use
-DICHESTRA_API_KEY instead to keep the key away from the agents.
+What you choose in the "Models" panel of dichestra ui is remembered for this project and
+used by all commands. These options are for one time only.
+
+Models need their provider's API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
+XAI_API_KEY, DASHSCOPE_API_KEY or OPENROUTER_API_KEY. Put DICHESTRA_ in front of the name,
+as in DICHESTRA_OPENAI_API_KEY, to keep a key away from the agents. An address from
+--coordinator-url gets only the key in DICHESTRA_API_KEY.
 
 With ANTHROPIC_ADMIN_KEY or OPENAI_ADMIN_KEY, dichestra ui also shows what your organization
 spent with that vendor this month. The agents never get these keys.
@@ -83,7 +91,8 @@ async function main(): Promise<number> {
       base: { type: "string" },
       "claude-model": { type: "string" },
       "codex-model": { type: "string" },
-      coordinator: { type: "string", default: DEFAULT_COORDINATOR },
+      coordinator: { type: "string" },
+      reviewer: { type: "string" },
       "coordinator-url": { type: "string" },
       yes: { type: "boolean", default: false },
       port: { type: "string" },
@@ -114,16 +123,27 @@ async function main(): Promise<number> {
     throw new Error("Use --both, or --claude and --codex, but not together");
   }
 
-  const agents: Record<"claude" | "codex", Agent> = {
-    claude: {
-      adapter: claudeCodeAdapter(process.env.DICHESTRA_CLAUDE_BIN),
-      model: values["claude-model"],
+  const { coordinator, reviewer, "coordinator-url": baseURL } = values;
+  if (baseURL && !coordinator) throw new Error("--coordinator-url needs --coordinator as well");
+  const providers = await ProviderStore.open(
+    baseURL && coordinator ? { redirect: { id: splitName(coordinator).provider, baseURL } } : {},
+  );
+  const overrides: TeamChange[] = [];
+  if (coordinator) overrides.push({ planner: coordinator });
+  if (reviewer) overrides.push({ reviewer });
+  for (const agent of ["claude", "codex"] as const) {
+    const model = values[`${agent}-model`];
+    if (model) overrides.push({ agent, model });
+  }
+  const repo = await findRepoRoot(process.cwd());
+  await excludeStateDir(repo);
+  const team = await Team.open(repo, {
+    adapters: {
+      claude: claudeCodeAdapter(process.env.DICHESTRA_CLAUDE_BIN),
+      codex: codexAdapter(process.env.DICHESTRA_CODEX_BIN),
     },
-    codex: {
-      adapter: codexAdapter(process.env.DICHESTRA_CODEX_BIN),
-      model: values["codex-model"],
-    },
-  };
+    ...{ providers, overrides, merge: !values["no-merge"] },
+  });
 
   const limits: AgentLimits = { timeoutMs: positive("--timeout", values.timeout) * 60_000 };
   if (values["max-turns"] !== undefined) {
@@ -139,17 +159,13 @@ async function main(): Promise<number> {
 
   if (ui) {
     const server = await WebServer.start({
-      repo: await findRepoRoot(process.cwd()),
-      model: createModel(values.coordinator, { baseURL: values["coordinator-url"] }),
-      agents,
+      repo,
+      team,
+      providers,
       limits,
       baseRef: values.base,
       merge: !values["no-merge"],
-      accounts: {
-        provider: providerOf(values.coordinator),
-        customAddress: values["coordinator-url"] !== undefined,
-        codexBinary: process.env.DICHESTRA_CODEX_BIN,
-      },
+      accounts: { codexBinary: process.env.DICHESTRA_CODEX_BIN },
       ...(values.port ? { port: positive("--port", values.port) } : {}),
     });
     process.stdout.write(
@@ -165,10 +181,9 @@ async function main(): Promise<number> {
       throw new Error("There is nobody to approve the plan here. Pass --yes to skip that");
     }
     const result = await coordinate({
-      cwd: process.cwd(),
+      cwd: repo,
       goal,
-      model: createModel(values.coordinator, { baseURL: values["coordinator-url"] }),
-      agents,
+      ...team.members(),
       limits,
       baseRef: values.base,
       signal: controller.signal,
@@ -188,21 +203,22 @@ async function main(): Promise<number> {
 
   const tasks = { claude: values.claude ?? values.both, codex: values.codex ?? values.both };
   const threads = (["claude", "codex"] as const).flatMap((id): ThreadSpec[] => {
-    const { adapter, model } = agents[id];
+    const { adapter, model } = team.agent(id);
     const prompt = tasks[id];
     return prompt ? [{ id, adapter, prompt, ...(model ? { model } : {}) }] : [];
   });
   if (threads.length === 0) throw new Error("Give at least one task. See dichestra --help");
 
-  const repo = await findRepoRoot(process.cwd());
   const baseCommit = await resolveCommit(repo, values.base ?? "HEAD");
-  await excludeStateDir(repo);
   const session = startRun(repo);
   const shared = { limits, signal: controller.signal, onEvent: printEvent, session };
   // Two answers to one task are alternatives. Merging both would make no sense.
   const pipeline =
     values.both === undefined && !values["no-merge"]
-      ? await Pipeline.open({ ...shared, repo, baseCommit, agents: Object.values(agents) })
+      ? await Pipeline.open({
+          ...{ ...shared, repo, baseCommit, reviewer: team.reviewer() },
+          agents: [team.agent("claude"), team.agent("codex")],
+        })
       : undefined;
   const report = await run({
     ...shared,

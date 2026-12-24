@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { followEvents, type Project } from "./api.js";
+import { followEvents, type Project, type TeamView } from "./api.js";
 import { applyEntries, type HubEntry, NO_RUNS, type Runs } from "./model.js";
 
 export interface Replay {
@@ -19,6 +19,7 @@ interface State {
   logs: Record<string, { entries: HubEntry[] }>;
   replay: Replay | undefined;
   project: Project | undefined;
+  team: TeamView | undefined;
   connection: "connecting" | "live" | "reconnecting" | "refused";
   /** The last request that went wrong, shown until it is dismissed. */
   problem: string | undefined;
@@ -30,6 +31,7 @@ export const useStore = create<State>(() => ({
   logs: {},
   replay: undefined,
   project: undefined,
+  team: undefined,
   connection: "connecting",
   problem: undefined,
 }));
