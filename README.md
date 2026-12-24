@@ -2,9 +2,10 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 2 of 11.** Claude Code and Codex run side by side, each in its own git
-worktree, and share a task board, facts and messages. You get back a patch, token usage and an
-event log for each. You still split the work yourself, and nothing is merged for you.
+**Status: phase 3 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
+they share a task board, facts and messages. You get back a summary, and a patch, token usage and an
+event log for each. Nothing is merged for you yet.
 
 ## Try it
 
@@ -16,7 +17,18 @@ pnpm install
 pnpm build
 npm link            # puts `dichestra` on your PATH
 
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+
 cd ~/some/project   # any git repository with at least one commit
+dichestra goal "Validate input on the signup route, and test it"
+```
+
+The coordinator reads the repository and shows you a plan. Nothing starts until you answer `y`. Any
+other text goes back to it as a change request.
+
+You can also split the work yourself, which needs no coordinator:
+
+```sh
 dichestra run --claude "Add input validation to the signup route" \
               --codex  "Write tests for the signup route"
 ```
@@ -33,6 +45,27 @@ do not share memory in that mode. See
 `dichestra --help` for time limits, models and the base commit.
 
 The agents use your own accounts, so a run costs whatever that work normally costs you.
+
+### Choosing the coordinator
+
+The default is `anthropic/claude-opus-5-6`. Anthropic only offers it to organizations with 30-day
+data retention. Choose another with `--coordinator <provider>/<model>`:
+
+| Provider     | Key                  |
+| ------------ | -------------------- |
+| `anthropic`  | `ANTHROPIC_API_KEY`  |
+| `openai`     | `OPENAI_API_KEY`     |
+| `deepseek`   | `DEEPSEEK_API_KEY`   |
+| `xai`        | `XAI_API_KEY`        |
+| `qwen`       | `DASHSCOPE_API_KEY`  |
+| `openrouter` | `OPENROUTER_API_KEY` |
+
+For anything else that speaks OpenAI's protocol, such as a local model, add an address:
+`--coordinator openai/<model> --coordinator-url http://localhost:11434/v1`.
+
+**If you use Claude Code with a subscription, set `DICHESTRA_API_KEY` instead of
+`ANTHROPIC_API_KEY`.** Claude Code prefers an `ANTHROPIC_API_KEY` it finds, and would bill its work to
+that key. `DICHESTRA_API_KEY` works for every provider and is never passed to the agents.
 
 ## What a run leaves behind
 
@@ -55,7 +88,9 @@ Your own checkout and branches are never written to. To take an agent's work, ru
   local database. Per-agent runtimes come in phase 4.
 - **A finished agent cannot be reached.** If a teammate writes too late, the report says how many
   messages went unread.
-- **Do not put secrets in facts.** They are stored as written, in `memory.db`.
+- **Secret redaction is a safety net.** The log, the shared memory and what the coordinator reads are
+  filtered for common key formats. Unusual secrets get through, and patches are not filtered.
+- **Path ownership is reported, not enforced.** An agent can still change a file outside its task.
 - **Permissions differ by vendor.** Claude Code runs with `acceptEdits`: it can edit files, but
   shell commands need to be allowed in your Claude settings. Codex runs in its
   `workspace-write` sandbox.
@@ -67,12 +102,14 @@ Your own checkout and branches are never written to. To take an agent's work, ru
 ## How it works
 
 ```
-cli.ts ── run.ts ─┬─ worktree.ts         one worktree per agent, same base commit
-                  ├─ event-log.ts        append-only record of the run
-                  ├─ memory/             shared memory: SQLite store, MCP server, briefing
-                  └─ agents/process.ts   start, stream, time out, kill
-                       ├─ claude-code.ts   vendor command and events
-                       └─ codex.ts
+cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, sums up
+        │    └─ models/     Anthropic and OpenAI-compatible APIs
+        └─ run.ts ─┬─ worktree.ts         one worktree per agent, same base commit
+                   ├─ event-log.ts        append-only record of the run
+                   ├─ memory/             shared memory: SQLite store, MCP server, briefing
+                   └─ agents/process.ts   start, stream, time out, kill
+                        ├─ claude-code.ts   vendor command and events
+                        └─ codex.ts
 ```
 
 The reasons behind the main choices are in [docs/decisions](docs/decisions).

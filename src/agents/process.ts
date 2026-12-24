@@ -50,7 +50,7 @@ export async function runAgent(
   // also stops the shells and test runners it started.
   const child = spawn(command, args, {
     cwd: job.cwd,
-    env: { ...process.env, ...env, ...bypassProxyLocally() },
+    env: { ...withoutOurKey(process.env), ...env, ...bypassProxyLocally() },
     detached: true,
     stdio: "pipe",
   });
@@ -146,6 +146,11 @@ function startError(command: string, error: Error): string {
   return (error as NodeJS.ErrnoException).code === "ENOENT"
     ? `Could not find "${command}". Is it installed and on your PATH?`
     : `Could not start "${command}": ${error.message}`;
+}
+
+/** The coordinator's API key is not for the agents, which use the user's own logins. */
+function withoutOurKey({ DICHESTRA_API_KEY: _, ...env }: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return env;
 }
 
 /** The memory server is on this machine, so a configured web proxy must not get its traffic. */

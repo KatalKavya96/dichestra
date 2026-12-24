@@ -1,17 +1,23 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { claudeCodeAdapter } from "./agents/claude-code.js";
 import { codexAdapter } from "./agents/codex.js";
 import type { AgentEvent, AgentLimits } from "./agents/types.js";
+import { type CoordinateResult, coordinate, type PlanDecision } from "./coordinator/coordinate.js";
+import type { Plan } from "./coordinator/plan.js";
 import type { MemoryEvent } from "./memory/server.js";
 import { MemoryStore } from "./memory/store.js";
+import { createModel, DEFAULT_COORDINATOR } from "./models/providers.js";
 import { memoryFile, type RunReport, run, type ThreadReport, type ThreadSpec } from "./run.js";
 import { findRepoRoot } from "./worktree.js";
 
 const HELP = `Run Claude Code and Codex side by side on the current repository.
 
 Usage:
+  dichestra goal "<goal>"                            a coordinator plans the work, you
+                                                     approve it, then the agents run
   dichestra run --claude "<task>" --codex "<task>"   split: each agent gets its own task
                                                      and they share memory
   dichestra run --both "<task>"                      compete: both get the same task
@@ -24,7 +30,15 @@ Options:
   --base <ref>              commit the worktrees start from (default HEAD)
   --claude-model <name>     model for Claude Code
   --codex-model <name>      model for Codex
+  --coordinator <name>      model that plans, as <provider>/<model>
+                            (default anthropic/claude-opus-5-6)
+  --coordinator-url <url>   another address for that provider's API
+  --yes                     start the agents without asking
   -h, --help                show this help
+
+The coordinator needs an API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
+XAI_API_KEY, DASHSCOPE_API_KEY or OPENROUTER_API_KEY, to match its provider. Use
+DICHESTRA_API_KEY instead to keep the key away from the agents.
 
 DICHESTRA_CLAUDE_BIN and DICHESTRA_CODEX_BIN override which programs are run.
 `;
@@ -41,6 +55,9 @@ async function main(): Promise<number> {
       base: { type: "string" },
       "claude-model": { type: "string" },
       "codex-model": { type: "string" },
+      coordinator: { type: "string", default: DEFAULT_COORDINATOR },
+      "coordinator-url": { type: "string" },
+      yes: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -52,34 +69,30 @@ async function main(): Promise<number> {
     await printFacts(positionals.slice(1).join(" "));
     return 0;
   }
-  if (positionals.length !== 1 || positionals[0] !== "run") {
+  const goal = positionals[0] === "goal" ? positionals.slice(1).join(" ").trim() : "";
+  if (!goal && (positionals.length !== 1 || positionals[0] !== "run")) {
     process.stderr.write(HELP);
     return 2;
+  }
+  if (goal && (values.both ?? values.claude ?? values.codex) !== undefined) {
+    throw new Error(
+      "--claude, --codex and --both belong to dichestra run. A goal is split for you",
+    );
   }
   if (values.both !== undefined && (values.claude !== undefined || values.codex !== undefined)) {
     throw new Error("Use --both, or --claude and --codex, but not together");
   }
 
-  const threads: ThreadSpec[] = [];
-  const claudeTask = values.claude ?? values.both;
-  const codexTask = values.codex ?? values.both;
-  if (claudeTask) {
-    threads.push({
-      id: "claude",
+  const agents = {
+    claude: {
       adapter: claudeCodeAdapter(process.env.DICHESTRA_CLAUDE_BIN),
-      prompt: claudeTask,
-      ...(values["claude-model"] ? { model: values["claude-model"] } : {}),
-    });
-  }
-  if (codexTask) {
-    threads.push({
-      id: "codex",
+      model: values["claude-model"],
+    },
+    codex: {
       adapter: codexAdapter(process.env.DICHESTRA_CODEX_BIN),
-      prompt: codexTask,
-      ...(values["codex-model"] ? { model: values["codex-model"] } : {}),
-    });
-  }
-  if (threads.length === 0) throw new Error("Give at least one task. See dichestra --help");
+      model: values["codex-model"],
+    },
+  };
 
   const limits: AgentLimits = { timeoutMs: positive("--timeout", values.timeout) * 60_000 };
   if (values["max-turns"] !== undefined) {
@@ -93,6 +106,35 @@ async function main(): Promise<number> {
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
 
+  if (goal) {
+    if (!values.yes && !process.stdin.isTTY) {
+      throw new Error("There is nobody to approve the plan here. Pass --yes to skip that");
+    }
+    const result = await coordinate({
+      cwd: process.cwd(),
+      goal,
+      model: createModel(values.coordinator, { baseURL: values["coordinator-url"] }),
+      agents,
+      limits,
+      baseRef: values.base,
+      signal: controller.signal,
+      onEvent: printEvent,
+      approve: async (plan) => {
+        printPlan(plan);
+        return values.yes ? { type: "approve" } : askAboutPlan(controller);
+      },
+    });
+    return printGoalResult(result);
+  }
+
+  const tasks = { claude: values.claude ?? values.both, codex: values.codex ?? values.both };
+  const threads = (["claude", "codex"] as const).flatMap((id): ThreadSpec[] => {
+    const { adapter, model } = agents[id];
+    const prompt = tasks[id];
+    return prompt ? [{ id, adapter, prompt, ...(model ? { model } : {}) }] : [];
+  });
+  if (threads.length === 0) throw new Error("Give at least one task. See dichestra --help");
+
   const report = await run({
     cwd: process.cwd(),
     threads,
@@ -104,6 +146,48 @@ async function main(): Promise<number> {
   });
   printReport(report);
   return report.threads.every((thread) => thread.status === "completed") ? 0 : 1;
+}
+
+/** Anything but a clear yes stops the run. Other text goes back to the coordinator. */
+async function askAboutPlan(controller: AbortController): Promise<PlanDecision> {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  // readline takes over Ctrl-C while it waits.
+  terminal.once("SIGINT", () => controller.abort());
+  try {
+    const question = "Start these agents? [y/N, or say what to change] ";
+    const answer = (await terminal.question(question, { signal: controller.signal })).trim();
+    if (/^y(es)?$/i.test(answer)) return { type: "approve" };
+    if (answer === "" || /^no?$/i.test(answer)) return { type: "cancel" };
+    return { type: "change", feedback: answer };
+  } catch {
+    return { type: "cancel" }; // Ctrl-C or a closed terminal
+  } finally {
+    terminal.close();
+  }
+}
+
+function printPlan(plan: Plan): void {
+  const lines = ["", plan.summary];
+  for (const task of plan.tasks) {
+    lines.push("", `${task.id} (${task.agent}): ${task.title}`);
+    lines.push(...task.goal.split("\n").map((line) => `  ${line}`));
+    lines.push(`  Owns:      ${task.owns.join(", ")}`, `  Done when: ${task.done_when}`);
+  }
+  process.stdout.write(`${lines.join("\n")}\n\n`);
+}
+
+function printGoalResult(result: CoordinateResult): number {
+  const { report, usage } = result;
+  if (report) printReport(report);
+  if (result.cancelled) process.stdout.write("\nCancelled.\n");
+  if (result.error) process.stderr.write(`\nThe coordinator failed: ${result.error}\n`);
+  process.stdout.write(
+    `\nCoordinator: ${usage.inputTokens} tokens in (${usage.cachedInputTokens} cached), ${usage.outputTokens} out\n`,
+  );
+  if (!report) process.stdout.write(`Event log: ${result.logFile}\n`);
+  if (result.text) process.stdout.write(`\n${result.text}\n`);
+  const agentsDone = report?.threads.every((thread) => thread.status === "completed") ?? true;
+  return agentsDone && !result.cancelled && !result.error ? 0 : 1;
 }
 
 function positive(flag: string, value: string): number {
@@ -174,7 +258,10 @@ function printReport(report: RunReport): void {
 }
 
 function threadLines(thread: ThreadReport): string[] {
-  const lines = [`${thread.agent}: ${thread.status} in ${(thread.durationMs / 1000).toFixed(1)}s`];
+  const name = thread.id === "claude" || thread.id === "codex" ? "" : `${thread.id}, `;
+  const lines = [
+    `${name}${thread.agent}: ${thread.status} in ${(thread.durationMs / 1000).toFixed(1)}s`,
+  ];
   if (thread.status !== "completed") lines.push(`  Reason:   ${firstLine(thread.text)}`);
   if (thread.usage) {
     const { inputTokens, cachedInputTokens, outputTokens } = thread.usage;
@@ -184,6 +271,9 @@ function threadLines(thread: ThreadReport): string[] {
   }
   if (thread.unreadMessages > 0) {
     lines.push(`  Unread:   ${thread.unreadMessages} message(s) arrived after it last checked`);
+  }
+  if (thread.outsideOwnership.length > 0) {
+    lines.push(`  Outside its paths: ${thread.outsideOwnership.join(", ")}`);
   }
   lines.push(
     `  Cost:     ${thread.costUsd === null ? "not reported" : `$${thread.costUsd.toFixed(4)} (agent's own estimate)`}`,

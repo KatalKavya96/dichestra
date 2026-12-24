@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stands in for a real agent CLI. The prompt it reads on stdin is a JSON script:
-// { mcp?: [[tool, args]], write?: {path: text}, commit?: true, emit?: [events], stderr?, child?: true, hang?: true, exit?: n }
+// { mcp?: [[tool, args]], write?: {path: text}, commit?: true, emit?: [events], env?: true, stderr?, child?: true, hang?: true, exit?: n }
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
@@ -9,8 +9,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
-// The script is the task, which comes last, after any briefing.
-const script = JSON.parse(input.trim().split("\n").at(-1));
+// The script is one line of the prompt. A briefing may surround it.
+const script = JSON.parse(input.split("\n").findLast((line) => line.startsWith("{")));
 
 if (script.mcp) await callTools(script.mcp);
 
@@ -25,6 +25,7 @@ if (script.commit) {
 for (const event of script.emit ?? []) {
   console.log(typeof event === "string" ? event : JSON.stringify(event));
 }
+if (script.env) writeFileSync("env.json", JSON.stringify(process.env));
 if (script.stderr) console.error(script.stderr);
 if (script.child || script.hang) {
   // A child that ignores SIGTERM, like a stuck test runner or a forgotten dev server.

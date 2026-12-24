@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { redact } from "../redact.js";
 import {
   ConflictError,
   type Fact,
@@ -116,7 +117,7 @@ export class MemoryServer {
   private createMcp(thread: string, res: ServerResponse): McpServer {
     const { store, runId, threads, onEvent } = this.options;
     const teammates = threads.filter((id) => id !== thread);
-    const mcp = new McpServer({ name: "dichestra", version: "0.2.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.3.0" });
 
     mcp.registerTool(
       "board_read",
@@ -141,7 +142,10 @@ export class MemoryServer {
       },
       (input) =>
         attempt(() => {
-          const task = store.updateTask(runId, thread, input);
+          const task = store.updateTask(runId, thread, {
+            ...input,
+            note: input.note === undefined ? undefined : redact(input.note),
+          });
           onEvent?.(thread, { type: "task_updated", task });
           return { task };
         }),
@@ -175,7 +179,11 @@ export class MemoryServer {
       },
       (input) =>
         attempt(() => {
-          const fact = store.addFact(runId, thread, input);
+          const fact = store.addFact(runId, thread, {
+            ...input,
+            content: redact(input.content),
+            source: redact(input.source),
+          });
           onEvent?.(thread, { type: "fact_added", fact });
           return { fact };
         }),
@@ -204,8 +212,9 @@ export class MemoryServer {
               `${input.to} has finished and will not read this. If it matters later, add it as a fact.`,
             );
           }
-          const id = store.sendMessage(runId, thread, input);
-          const { to, kind, summary, refs = [] } = input;
+          const { to, kind, refs = [] } = input;
+          const summary = redact(input.summary);
+          const id = store.sendMessage(runId, thread, { to, kind, summary, refs });
           const message = { id, from: thread, kind, summary, refs };
           onEvent?.(thread, { type: "message_sent", to, message });
           this.wake();

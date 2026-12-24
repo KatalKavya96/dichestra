@@ -232,3 +232,14 @@ it("works from the command line", async () => {
   expect(stdout).toContain("Codex: failed");
   expect(stdout).toContain("Not logged in");
 });
+
+it("does not start agents when nobody can approve the plan", async () => {
+  const cwd = await tempRepo();
+  const args = [path.resolve("dist/cli.js"), "goal", "Build it"];
+  const failure = await new Promise<{ code: unknown; stderr: string }>((resolve) => {
+    execFile(process.execPath, args, { cwd }, (error, _, stderr) => {
+      resolve({ code: error?.code ?? 0, stderr });
+    });
+  });
+  expect(failure).toMatchObject({ code: 2, stderr: expect.stringContaining("--yes") });
+});
