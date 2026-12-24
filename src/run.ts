@@ -8,6 +8,7 @@ import { brief } from "./memory/briefing.js";
 import { type MemoryEvent, MemoryServer } from "./memory/server.js";
 import { MemoryStore } from "./memory/store.js";
 import { filesOutside } from "./ownership.js";
+import { freePorts } from "./ports.js";
 import {
   addWorktree,
   type Changes,
@@ -59,6 +60,8 @@ export interface RunOptions {
   shareMemory?: boolean;
   baseRef?: string;
   session?: RunSession;
+  /** Added to the end of every agent's prompt. */
+  note?: string;
   signal?: AbortSignal;
   onEvent?: (threadId: string, event: AgentEvent | MemoryEvent) => void;
 }
@@ -98,6 +101,8 @@ export async function run(options: RunOptions): Promise<RunReport> {
   log.append(null, "run_started", { schemaVersion: 1, runId, baseCommit, limits });
 
   const worktrees = await addWorktrees(repo, runId, baseCommit, threads);
+  // Agents may start servers, and would otherwise fight over the project's usual port.
+  const ports = await freePorts(threads.length);
   const memory = options.shareMemory
     ? await openMemory(repo, runId, threads, (id, event) => {
         log.append(id, event.type, event);
@@ -111,7 +116,8 @@ export async function run(options: RunOptions): Promise<RunReport> {
   const reports = await Promise.all(
     threads.map(async (thread, index): Promise<ThreadReport> => {
       const worktree = worktrees[index] as Worktree;
-      const prompt = memory?.prompts.get(thread.id) ?? thread.prompt;
+      const task = memory?.prompts.get(thread.id) ?? thread.prompt;
+      const prompt = options.note ? `${task}\n\n${options.note}` : task;
       log.append(thread.id, "thread_started", {
         agent: thread.adapter.id,
         prompt,
@@ -132,7 +138,7 @@ export async function run(options: RunOptions): Promise<RunReport> {
       const job: AgentJob = { prompt, cwd: worktree.path, limits };
       if (thread.model) job.model = thread.model;
       if (memory) job.mcp = { name: "dichestra", ...memory.server.connection(thread.id) };
-      const agentOptions: RunAgentOptions = { onEvent: emit };
+      const agentOptions: RunAgentOptions = { onEvent: emit, env: { PORT: String(ports[index]) } };
       if (signal) agentOptions.signal = signal;
       let outcome = await runAgent(thread.adapter, job, agentOptions);
       memory?.server.finish(thread.id);

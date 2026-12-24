@@ -13,7 +13,8 @@ export function claudeCodeAdapter(binary = "claude"): AgentAdapter {
         "stream-json",
         "--verbose", // required by the CLI for stream-json in print mode
         "--permission-mode",
-        "acceptEdits",
+        // Without a terminal nobody can approve an edit, so "default" refuses them.
+        job.readOnly ? "default" : "acceptEdits",
       ];
       if (job.model) args.push("--model", job.model);
       if (job.limits.maxTurns !== undefined) args.push("--max-turns", String(job.limits.maxTurns));

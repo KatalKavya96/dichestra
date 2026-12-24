@@ -37,6 +37,14 @@ export interface AgentJob {
   limits: AgentLimits;
   model?: string;
   mcp?: McpServerRef;
+  /** The agent may look but not change files. For reviewers. */
+  readOnly?: boolean;
+}
+
+/** An agent that work can be given to. */
+export interface Agent {
+  adapter: AgentAdapter;
+  model?: string | undefined;
 }
 
 export interface AgentCapabilities {

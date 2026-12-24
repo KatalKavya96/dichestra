@@ -34,6 +34,7 @@ const plan = {
 async function start(
   model: CoordinateOptions["model"],
   decisions: PlanDecision[] = [{ type: "approve" }],
+  merge = false,
 ) {
   const approve = vi.fn(async () => decisions.shift() ?? { type: "cancel" as const });
   const result = await coordinate({
@@ -46,6 +47,7 @@ async function start(
     },
     limits: { timeoutMs: 10_000 },
     approve,
+    merge,
   });
   return { result, approve };
 }
@@ -129,4 +131,25 @@ it("answers a question without starting agents", async () => {
   const { result, approve } = await start(scriptedModel(["It uses Express."]).model);
   expect(result).toMatchObject({ text: "It uses Express.", cancelled: false });
   expect(approve).not.toHaveBeenCalled();
+});
+
+it("tells the coordinator what was merged and what was not", async () => {
+  const bad = task("docs", "codex", ["docs.txt"], {
+    write: { "docs.txt": "d\n" },
+    emit: [codexTurn],
+    review: { mcp: [] },
+  });
+  const { model, results } = scriptedModel([
+    [["submit_plan", { ...plan, tasks: [plan.tasks[0], bad] }]],
+    "Only the API is ready.",
+  ]);
+  const { result } = await start(model, undefined, true);
+  expect(result.merge?.verdicts.map(({ status }) => status)).toEqual(["merged", "rejected"]);
+  expect(JSON.parse(results(1)[0]?.content ?? "").merge).toMatchObject({
+    checked_by_running_the_project_check: false,
+    tasks: [
+      { id: "api", status: "merged" },
+      { id: "docs", status: "rejected", reason: expect.stringContaining("did not deliver") },
+    ],
+  });
 });

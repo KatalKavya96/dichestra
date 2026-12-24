@@ -2,15 +2,15 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 3 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+**Status: phase 4 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
 approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
-they share a task board, facts and messages. You get back a summary, and a patch, token usage and an
-event log for each. Nothing is merged for you yet.
+they share a task board, facts and messages. Finished work is checked, reviewed by the other agent and
+merged onto a branch of its own. You decide whether it goes into yours.
 
 ## Try it
 
-You need Node 22.12 or newer, git, pnpm, and both CLIs installed and signed in (`claude` and
-`codex`).
+You need Node 22.12 or newer, git 2.38 or newer, pnpm, and both CLIs installed and signed in (`claude`
+and `codex`). To run your project's tests in a container, you also need Docker.
 
 ```sh
 pnpm install
@@ -26,7 +26,24 @@ dichestra goal "Validate input on the signup route, and test it"
 The coordinator reads the repository and shows you a plan. Nothing starts until you answer `y`. Any
 other text goes back to it as a change request.
 
-You can also split the work yourself, which needs no coordinator:
+### Tell it how to check your project
+
+Commit a `dichestra.json` to the project:
+
+```json
+{ "setup": "npm ci", "check": "npm test", "image": "node:22" }
+```
+
+`check` decides whether a change is good. It runs in a Docker container without network access. `setup`
+runs before it, with network access, and has to install into the project folder. Both have
+`timeoutMinutes` to finish, 10 by default. To run them directly on your machine instead of in a
+container, replace `image` with `"runOnHost": true`.
+
+Without this file, changes are only reviewed, not tested.
+
+### Split the work yourself
+
+This needs no coordinator:
 
 ```sh
 dichestra run --claude "Add input validation to the signup route" \
@@ -41,7 +58,7 @@ dichestra facts signup     # facts that mention signup
 ```
 
 To compare two independent answers, give both agents the same task with `--both "<task>"`. They
-do not share memory in that mode. See
+do not share memory in that mode, and nothing is merged. See
 `dichestra --help` for time limits, models and the base commit.
 
 The agents use your own accounts, so a run costs whatever that work normally costs you.
@@ -78,14 +95,18 @@ Everything is under `.dichestra/` in the target repository, which git is told to
 | `runs/<run>/<agent>.patch` | Everything that agent changed since the base commit |
 | `wt/<run>/<agent>/`        | The agent's checkout, on branch `dx/<run>/<agent>`  |
 
-Your own checkout and branches are never written to. To take an agent's work, run
+Merged work is on the branch `dx/<run>/integration`, with one commit per task. Your own branch changes
+only if you say yes at the end. To take the first version of one agent's work instead, run
 `git apply .dichestra/runs/<run>/<agent>.patch`. To clean up, run
 `git worktree remove --force <path>` and `git branch -D <branch>`.
 
 ## Limits to know about
 
-- **A worktree isolates files, not the machine.** Two agents can still fight over a port or a
-  local database. Per-agent runtimes come in phase 4.
+- **Checks run in a container, agents do not.** Agents work on your machine, in their vendor's own
+  sandbox. Each gets its own port in `PORT`, but they can still fight over a local database.
+- **An agent could weaken your tests.** The check command cannot be changed by an agent, but the tests
+  it runs can. The reviewer is told to look for that. Look at the final diff yourself too.
+- **Reviews cost tokens.** Each change is reviewed at least once, and again after every fix.
 - **A finished agent cannot be reached.** If a teammate writes too late, the report says how many
   messages went unread.
 - **Secret redaction is a safety net.** The log, the shared memory and what the coordinator reads are
@@ -104,6 +125,7 @@ Your own checkout and branches are never written to. To take an agent's work, ru
 ```
 cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, sums up
         │    └─ models/     Anthropic and OpenAI-compatible APIs
+        ├─ pipeline/        checks in containers, reviews, one-at-a-time merges
         └─ run.ts ─┬─ worktree.ts         one worktree per agent, same base commit
                    ├─ event-log.ts        append-only record of the run
                    ├─ memory/             shared memory: SQLite store, MCP server, briefing

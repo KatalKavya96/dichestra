@@ -26,12 +26,12 @@ path is refused. Paths are plain prefixes. Whether two globs can match the same 
 decide, while for prefixes it is a comparison.
 
 Ownership is checked again after the run, against what each agent really changed. A violation is
-reported, not blocked: an agent sometimes has a good reason, and phase 4 decides what gets merged.
+reported, not blocked: an agent sometimes has a good reason, and the review and you decide what gets merged.
 
 ## Tasks do not depend on each other yet
 
-All agents start from the same commit, so a task that needs another's code would not find it. Until
-phase 4 can merge one task's work before the next starts, the coordinator must split the goal where
+All agents start from the same commit, so a task that needs another's code would not find it. As long
+as no task can wait for another's merged work, the coordinator must split the goal where
 the parts meet at an interface, and write that interface into both tasks. If a goal does not divide
 that way, one task is the right plan.
 

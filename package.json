@@ -1,6 +1,6 @@
 {
   "name": "dichestra",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Run coding agents from different vendors side by side on one repository.",
   "type": "module",
