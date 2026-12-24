@@ -1,0 +1,174 @@
+import { execFile } from "node:child_process";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, it } from "vitest";
+import { claudeCodeAdapter } from "../src/agents/claude-code.js";
+import { codexAdapter } from "../src/agents/codex.js";
+import type { LogEntry } from "../src/event-log.js";
+import { git } from "../src/git.js";
+import { findOverlaps, run } from "../src/run.js";
+import { addWorktree, collectChanges } from "../src/worktree.js";
+import { claudeResult, codexTurn, FAKE_AGENT, tempRepo } from "./helpers.js";
+
+const limits = { timeoutMs: 10_000 };
+const thread = (id: "claude" | "codex", script: object) => ({
+  id,
+  adapter: (id === "claude" ? claudeCodeAdapter : codexAdapter)(FAKE_AGENT),
+  prompt: JSON.stringify(script),
+});
+
+it("runs two agents on the same files without them seeing each other", async () => {
+  const cwd = await tempRepo();
+  const report = await run({
+    cwd,
+    limits,
+    threads: [
+      thread("claude", {
+        write: { "app.txt": "claude\n", "a.txt": "a\n" },
+        emit: [claudeResult()],
+      }),
+      thread("codex", { write: { "app.txt": "codex\n" }, emit: [codexTurn] }),
+    ],
+  });
+
+  expect(report.threads.map((t) => t.status)).toEqual(["completed", "completed"]);
+  expect(report.threads.map((t) => t.files)).toEqual([["a.txt", "app.txt"], ["app.txt"]]);
+  expect(report.overlaps).toEqual([{ file: "app.txt", threads: ["claude", "codex"] }]);
+  // The user's own checkout is untouched.
+  expect(await readFile(path.join(cwd, "app.txt"), "utf8")).toBe("one\n");
+  expect(await git(cwd, ["status", "--porcelain"])).toBe("");
+});
+
+it("reports one agent's failure without losing the other's work", async () => {
+  const cwd = await tempRepo();
+  const report = await run({
+    cwd,
+    limits,
+    threads: [
+      thread("claude", { stderr: "crashed", exit: 1 }),
+      thread("codex", { write: { "b.txt": "b\n" }, emit: [codexTurn] }),
+    ],
+  });
+  expect(report.threads).toMatchObject([
+    { status: "failed", files: [] },
+    { status: "completed", files: ["b.txt"] },
+  ]);
+});
+
+it("survives an agent that breaks its own checkout", async () => {
+  const report = await run({
+    cwd: await tempRepo(),
+    limits,
+    threads: [
+      thread("claude", { write: { ".git": "broken" }, emit: [claudeResult()] }),
+      thread("codex", { write: { "b.txt": "b\n" }, emit: [codexTurn] }),
+    ],
+  });
+  expect(report.threads).toMatchObject([
+    { status: "failed", files: [] },
+    { status: "completed", files: ["b.txt"] },
+  ]);
+  expect(report.threads[0]?.text).toContain("Could not collect changes");
+});
+
+it("logs every event in order, with the vendor's original", async () => {
+  const cwd = await tempRepo();
+  const report = await run({
+    cwd,
+    limits,
+    threads: [thread("claude", { emit: [claudeResult()] })],
+  });
+  const entries = (await readFile(report.logFile, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as LogEntry);
+  expect(entries.map((e) => e.type)).toEqual([
+    "run_started",
+    "thread_started",
+    "result",
+    "thread_finished",
+    "run_finished",
+  ]);
+  expect(entries.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4]);
+  expect(entries[2]?.raw).toEqual(claudeResult());
+});
+
+it("warns when an agent cannot enforce the turn limit", async () => {
+  const warnings: string[] = [];
+  await run({
+    cwd: await tempRepo(),
+    limits: { ...limits, maxTurns: 3 },
+    threads: [thread("claude", { emit: [claudeResult()] }), thread("codex", { emit: [codexTurn] })],
+    onEvent: (id, event) => event.type === "warning" && warnings.push(id),
+  });
+  expect(warnings).toEqual(["codex"]);
+});
+
+it("collects commits, uncommitted edits, new files and deletions in one patch", async () => {
+  const repo = await tempRepo();
+  const base = (await git(repo, ["rev-parse", "HEAD"])).trim();
+  const worktree = await addWorktree(repo, "r1", "t1", base);
+  await writeFile(path.join(worktree.path, "app.txt"), "committed\n");
+  await git(worktree.path, ["commit", "-qam", "agent commit"]);
+  await writeFile(path.join(worktree.path, "new file.txt"), "new\n");
+  await rm(path.join(worktree.path, "old.txt"));
+
+  const { patch, files } = await collectChanges(worktree);
+  expect(files).toEqual(["app.txt", "new file.txt", "old.txt"]);
+  // The agent's staging area is left as it was.
+  expect(await git(worktree.path, ["diff", "--cached", "--name-only"])).toBe("");
+
+  // The patch is complete: applying it to the base gives the agent's exact files.
+  await writeFile(path.join(repo, "work.patch"), patch);
+  await git(repo, ["apply", "work.patch"]);
+  expect(await readFile(path.join(repo, "app.txt"), "utf8")).toBe("committed\n");
+  expect(await readFile(path.join(repo, "new file.txt"), "utf8")).toBe("new\n");
+  await expect(readFile(path.join(repo, "old.txt"))).rejects.toThrow();
+});
+
+it("removes the first worktree if the second cannot be created", async () => {
+  const cwd = await tempRepo();
+  // Two threads with one id want the same path and branch.
+  await expect(
+    run({ cwd, limits, threads: [thread("claude", {}), thread("claude", {})] }),
+  ).rejects.toThrow();
+  expect((await git(cwd, ["worktree", "list"])).trim().split("\n")).toHaveLength(1);
+  expect((await git(cwd, ["branch", "--list", "dx/*"])).trim()).toBe("");
+});
+
+it("rejects a base that is not a commit", async () => {
+  const cwd = await tempRepo();
+  await expect(run({ cwd, limits, baseRef: "nope", threads: [] })).rejects.toThrow("nope");
+});
+
+it("finds no overlap between separate files", () => {
+  expect(
+    findOverlaps([
+      { id: "a", files: ["x"] },
+      { id: "b", files: ["y"] },
+    ]),
+  ).toEqual([]);
+});
+
+it("works from the command line", async () => {
+  const cwd = await tempRepo();
+  const cli = path.resolve("dist/cli.js");
+  const env = {
+    ...process.env,
+    DICHESTRA_CLAUDE_BIN: FAKE_AGENT,
+    DICHESTRA_CODEX_BIN: FAKE_AGENT,
+  };
+  const args = [
+    ...[cli, "run", "--claude", JSON.stringify({ emit: [claudeResult()] })],
+    ...["--codex", JSON.stringify({ stderr: "Not logged in", exit: 1 })],
+  ];
+  const { code, stdout } = await new Promise<{ code: unknown; stdout: string }>((resolve) => {
+    execFile(process.execPath, args, { cwd, env }, (error, out) => {
+      resolve({ code: error?.code ?? 0, stdout: out });
+    });
+  });
+  expect(code).toBe(1);
+  expect(stdout).toContain("Claude Code: completed");
+  expect(stdout).toContain("Codex: failed");
+  expect(stdout).toContain("Not logged in");
+});
