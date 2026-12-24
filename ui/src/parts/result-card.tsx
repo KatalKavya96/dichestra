@@ -2,11 +2,12 @@ import { useState } from "react";
 import { api } from "../api.js";
 import { openDiff } from "../dock.js";
 import { hasEnded, type Run } from "../model.js";
-import { attempt } from "../store.js";
+import { attempt, useStore } from "../store.js";
 
 /** What came out of checking, reviewing and merging, and the last decision. */
 export function ResultCard({ run }: { run: Run }) {
   const [busy, setBusy] = useState(false);
+  const replaying = useStore((state) => state.replay !== undefined);
   const { merge, acceptedInto } = run;
   if (!merge) return null;
   const { result, verdicts, checked } = merge;
@@ -15,7 +16,7 @@ export function ResultCard({ run }: { run: Run }) {
     findings.map((finding) => ({ ...finding, id, status })),
   );
   const ready = verdicts.filter(({ status }) => status === "merged").length;
-  const open = result && hasEnded(run) && !acceptedInto;
+  const open = result && hasEnded(run) && !acceptedInto && !replaying;
 
   const accept = async () => {
     if (!result) return;

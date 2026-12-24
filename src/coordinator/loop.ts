@@ -17,6 +17,8 @@ export interface Tool<Schema extends z.ZodType = z.ZodType> {
 /** A failure the model should hear about and can recover from. Anything else ends the loop. */
 export class ToolError extends Error {}
 
+type ToolCall = Extract<Block, { type: "tool_call" }>;
+
 export interface LoopOptions {
   model: ModelAdapter;
   system: string;
@@ -24,8 +26,9 @@ export interface LoopOptions {
   tools: Tool[];
   maxSteps: number;
   signal?: AbortSignal | undefined;
-  onResponse?: (response: ModelResponse) => void;
-  onToolResult?: (name: string, content: string, isError: boolean) => void;
+  onResponse?: (response: ModelResponse, durationMs: number) => void;
+  onToolCall?: (call: ToolCall) => void;
+  onToolResult?: (call: ToolCall, content: string, isError: boolean) => void;
 }
 
 /**
@@ -45,8 +48,9 @@ export async function runLoop(options: LoopOptions): Promise<string> {
   }));
 
   for (let step = 0; step < maxSteps; step++) {
+    const startedAt = Date.now();
     const response = await model.complete({ system, messages, tools: specs, signal });
-    options.onResponse?.(response);
+    options.onResponse?.(response, Date.now() - startedAt);
     messages.push(response.message);
 
     if (response.stop === "end") return textOf(response.message);
@@ -57,8 +61,9 @@ export async function runLoop(options: LoopOptions): Promise<string> {
     for (const block of response.message.blocks) {
       if (block.type !== "tool_call") continue;
       signal?.throwIfAborted();
+      options.onToolCall?.(block);
       const { content, isError } = await callTool(tools, block.name, block.input);
-      options.onToolResult?.(block.name, content, isError);
+      options.onToolResult?.(block, content, isError);
       results.push({ type: "tool_result", callId: block.id, content, isError });
     }
     // Every call needs an answer, and all of them go back in one message.

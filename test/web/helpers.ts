@@ -38,6 +38,7 @@ export async function startServer(model: ModelAdapter, repo?: string) {
     },
     limits: { timeoutMs: 10_000 },
     merge: true,
+    accounts: { provider: "test", codexBinary: FAKE_AGENT },
   });
   let closed: Promise<void> | undefined;
   const close = () => {

@@ -10,7 +10,7 @@ import { type CoordinateResult, coordinate, type PlanDecision } from "./coordina
 import type { Plan } from "./coordinator/plan.js";
 import type { MemoryEvent } from "./memory/server.js";
 import { MemoryStore } from "./memory/store.js";
-import { createModel, DEFAULT_COORDINATOR } from "./models/providers.js";
+import { createModel, DEFAULT_COORDINATOR, providerOf } from "./models/providers.js";
 import { type MergeReport, Pipeline, type PipelineEvent } from "./pipeline/pipeline.js";
 import type { Finding } from "./pipeline/review.js";
 import {
@@ -63,6 +63,9 @@ Options:
 The coordinator needs an API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
 XAI_API_KEY, DASHSCOPE_API_KEY or OPENROUTER_API_KEY, to match its provider. Use
 DICHESTRA_API_KEY instead to keep the key away from the agents.
+
+With ANTHROPIC_ADMIN_KEY or OPENAI_ADMIN_KEY, dichestra ui also shows what your organization
+spent with that vendor this month. The agents never get these keys.
 
 DICHESTRA_CLAUDE_BIN, DICHESTRA_CODEX_BIN and DICHESTRA_DOCKER_BIN override which programs
 are run.
@@ -142,6 +145,11 @@ async function main(): Promise<number> {
       limits,
       baseRef: values.base,
       merge: !values["no-merge"],
+      accounts: {
+        provider: providerOf(values.coordinator),
+        customAddress: values["coordinator-url"] !== undefined,
+        codexBinary: process.env.DICHESTRA_CODEX_BIN,
+      },
       ...(values.port ? { port: positive("--port", values.port) } : {}),
     });
     process.stdout.write(

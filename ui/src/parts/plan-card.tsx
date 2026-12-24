@@ -15,9 +15,10 @@ export function PlanCard({ run, number }: { run: Run; number: number }) {
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const agents = useStore((state) => state.project?.agents);
+  const replaying = useStore((state) => state.replay !== undefined);
   if (!submitted) return null;
   const { plan, decision } = submitted;
-  const waiting = !decision && run.status === "awaiting_plan";
+  const waiting = !decision && run.status === "awaiting_plan" && !replaying;
 
   const decide = async (choice: PlanDecision) => {
     setBusy(true);

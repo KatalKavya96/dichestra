@@ -1,3 +1,6 @@
+import type { LogEntry } from "../../src/event-log.js";
+import type { Account } from "../../src/usage/accounts.js";
+import type { AccountAnswer } from "../../src/usage/reader.js";
 import type { HubEntry, PlanDecision } from "./model.js";
 
 const TOKEN_KEY = "dichestra-token";
@@ -51,6 +54,13 @@ export const api = {
   cancel: (runId: string) => request("POST", `runs/${runId}/cancel`),
   diff: async (runId: string, thread: string, signal: AbortSignal) =>
     (await request("GET", `runs/${runId}/diff?thread=${thread}`, undefined, signal)).text(),
+  /** A log entry with its prompt, output and original event, which the stream leaves out. */
+  entry: async (runId: string, seq: number): Promise<LogEntry> =>
+    (await request("GET", `runs/${runId}/entry?seq=${seq}`)).json(),
+  accounts: async (): Promise<Pick<Account, "id" | "name" | "page">[]> =>
+    (await request("GET", "accounts")).json(),
+  account: async (id: string): Promise<AccountAnswer> =>
+    (await request("GET", `accounts/${id}`)).json(),
   layout: async () => (await request("GET", "layout")).json(),
   saveLayout: (layout: object) => request("PUT", "layout", layout),
 };

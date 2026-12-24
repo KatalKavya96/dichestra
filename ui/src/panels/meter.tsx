@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { showPanel } from "../dock.js";
 import { hasEnded, type UsageRow } from "../model.js";
 import { count } from "../parts/result-card.js";
 import { Status } from "../parts/status.js";
@@ -35,7 +36,10 @@ export function MeterPanel() {
       )}
       <p className="quiet">
         Agents report what they used when a step ends, so work in progress is missing here. Vendors
-        count tokens and cost in their own ways, which is why there is no total.
+        count tokens and cost in their own ways, which is why there is no total.{" "}
+        <button type="button" className="link" onClick={() => showPanel("accounts")}>
+          What the vendors say about your accounts
+        </button>
       </p>
     </div>
   );
@@ -66,13 +70,17 @@ function Row({ row, model }: { row: UsageRow; model: string | undefined }) {
 function Elapsed(props: { from: string; to: string | undefined; running: boolean }) {
   const { from, to, running } = props;
   const [now, setNow] = useState(Date.now);
+  const replayTime = useStore(({ replay, logs }) => {
+    if (!replay) return undefined;
+    return Date.parse(logs[replay.runId]?.entries[replay.position - 1]?.at ?? "") || undefined;
+  });
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [running]);
   if (!running && !to) return null; // an interrupted run, whose end nobody saw
-  const end = to ? Date.parse(to) : now;
+  const end = to ? Date.parse(to) : (replayTime ?? now);
   const seconds = Math.max(0, Math.round((end - Date.parse(from)) / 1000));
   const minutes = Math.floor(seconds / 60);
   return (

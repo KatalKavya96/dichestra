@@ -1,5 +1,5 @@
 import { asArray, asNumber, asObject, asString, type JsonObject } from "../json.js";
-import type { AgentAdapter, AgentEvent, Usage } from "./types.js";
+import type { AgentAdapter, AgentEvent, PlanLimit, Usage } from "./types.js";
 
 export function claudeCodeAdapter(binary = "claude"): AgentAdapter {
   return {
@@ -46,7 +46,10 @@ function parseClaudeEvent(raw: unknown): AgentEvent[] {
         ? [{ type: "session", sessionId: asString(event.session_id) }]
         : [];
     case "assistant":
+    case "user": // the results of its tools come back as messages to it
       return asArray(asObject(event.message).content).flatMap(parseContentBlock);
+    case "rate_limit_event":
+      return parsePlanLimits(asObject(event.rate_limit_info));
     case "result": {
       const errors = asArray(event.errors).map(asString).filter(Boolean).join("; ");
       return [
@@ -73,9 +76,48 @@ function parseContentBlock(raw: unknown): AgentEvent[] {
     const input = asObject(block.input);
     const detail =
       asString(input.file_path) || asString(input.command) || asString(input.pattern) || "";
-    return [{ type: "tool", name: asString(block.name), detail }];
+    return [{ type: "tool", id: asString(block.id), name: asString(block.name), detail }];
+  }
+  if (block.type === "tool_result") {
+    const { content } = block;
+    const output =
+      typeof content === "string"
+        ? content
+        : asArray(content)
+            .map((part) => asString(asObject(part).text))
+            .join("\n");
+    return [
+      { type: "tool_result", id: asString(block.tool_use_id), ok: block.is_error !== true, output },
+    ];
   }
   return [];
+}
+
+const LIMIT_NAMES: Record<string, string> = {
+  five_hour: "5-hour limit",
+  seven_day: "Weekly limit",
+  seven_day_opus: "Weekly limit for Opus",
+  seven_day_sonnet: "Weekly limit for Sonnet",
+  overage: "Extra usage",
+};
+
+/** Sent only when Claude Code is signed in with a plan. */
+function parsePlanLimits(info: JsonObject): AgentEvent[] {
+  // `unifiedWindows` has every limit. Without it, the event is about one of them.
+  const windows = Object.entries(asObject(info.unifiedWindows));
+  if (windows.length === 0) windows.push([asString(info.rateLimitType), info]);
+  const limits = windows.flatMap(([id, raw]): PlanLimit[] => {
+    const { utilization, resetsAt } = asObject(raw);
+    if (!id || typeof utilization !== "number") return [];
+    return [
+      {
+        name: LIMIT_NAMES[id] ?? id.replaceAll("_", " "),
+        usedPercent: Math.round(utilization * 100),
+        resetsAt: typeof resetsAt === "number" ? new Date(resetsAt * 1000).toISOString() : null,
+      },
+    ];
+  });
+  return limits.length > 0 ? [{ type: "plan_limits", limits }] : [];
 }
 
 function parseUsage(usage: JsonObject): Usage {
