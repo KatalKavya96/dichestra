@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { dollars } from "../../../src/budget/budget.js";
 import { showPanel } from "../dock.js";
-import { hasEnded, type UsageRow } from "../model.js";
+import { type BudgetState, hasEnded, type UsageRow } from "../model.js";
 import { count } from "../parts/result-card.js";
 import { Status } from "../parts/status.js";
 import { useStore } from "../store.js";
@@ -15,6 +16,7 @@ export function MeterPanel() {
         <Status value={run.status} />
         <Elapsed from={run.startedAt} to={run.endedAt} running={!hasEnded(run)} />
       </div>
+      {run.budget && <BudgetBar budget={run.budget} />}
       {rows.length > 0 && (
         <table className="usage">
           <thead>
@@ -41,6 +43,26 @@ export function MeterPanel() {
         </button>
       </p>
     </div>
+  );
+}
+
+/** The numbers are written out too, because a bar alone says little and nothing to some. */
+function BudgetBar({ budget: { limit, spent, held } }: { budget: BudgetState }) {
+  const share = (usd: number) => `${Math.min(100, (usd / limit) * 100)}%`;
+  return (
+    <section aria-label="Budget" className="budget">
+      <div className="budget-bar" aria-hidden="true">
+        <span style={{ width: share(spent) }} />
+        <span className="held" style={{ width: share(held) }} />
+      </div>
+      <p>
+        <strong>{dollars(spent)}</strong> of {dollars(limit)} spent
+        {held > 0 && `, ${dollars(held)} set aside for work in progress`}
+      </p>
+      <p className="quiet">
+        An estimate at API prices, too high rather than too low. A plan is not billed for this.
+      </p>
+    </section>
   );
 }
 

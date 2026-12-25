@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { Agent, AgentAdapter } from "../agents/types.js";
+import { type BudgetOptions, pricedAs } from "../budget/spending.js";
 import { DEFAULT_PLANNER, splitName } from "../models/providers.js";
 import type { ModelAdapter } from "../models/types.js";
 import type { Reviewer } from "../pipeline/review.js";
@@ -21,7 +22,19 @@ const lineupSchema = z.strictObject({
   planner: line,
   /** A model, the id of an agent, or EACH_OTHER. */
   reviewer: line,
-  agents: z.record(z.string(), z.strictObject({ on: z.boolean(), model: agentModel.optional() })),
+  /** The model that takes over if the planner fails. */
+  backup: line.optional(),
+  /** The most that one goal may cost, in US dollars. */
+  budgetUsd: z.number().positive().max(10_000).optional(),
+  agents: z.record(
+    z.string(),
+    z.strictObject({
+      on: z.boolean(),
+      model: agentModel.optional(),
+      /** For tasks that the planner calls easy. */
+      easyModel: agentModel.optional(),
+    }),
+  ),
 });
 type Lineup = z.infer<typeof lineupSchema>;
 
@@ -29,8 +42,11 @@ type Lineup = z.infer<typeof lineupSchema>;
 export const teamChange = z.union([
   z.strictObject({ planner: line }),
   z.strictObject({ reviewer: line }),
+  z.strictObject({ backup: line.nullable() }),
+  z.strictObject({ budgetUsd: lineupSchema.shape.budgetUsd.unwrap().nullable() }),
   z.strictObject({ agent: z.string(), on: z.boolean() }),
   z.strictObject({ agent: z.string(), model: agentModel.nullable() }),
+  z.strictObject({ agent: z.string(), easyModel: agentModel.nullable() }),
 ]);
 export type TeamChange = z.infer<typeof teamChange>;
 
@@ -48,9 +64,11 @@ export interface TeamOptions {
 /** Who takes part in one goal. */
 export interface Members {
   model: ModelAdapter;
+  backup: ModelAdapter | undefined;
   /** The agents that get tasks. */
   agents: Record<string, Agent>;
   reviewer: Reviewer | undefined;
+  budget: BudgetOptions | undefined;
 }
 
 /**
@@ -79,26 +97,44 @@ export class Team {
 
   /** Throws with the reason if the team cannot work as it is. */
   members(): Members {
-    return { model: this.model(this.current.planner), ...this.workers() };
+    const { planner, backup } = this.current;
+    const members = {
+      model: this.model(planner),
+      backup: backup ? this.model(backup) : undefined,
+      ...this.workers(),
+    };
+    this.needPrices([planner, ...(backup ? [backup] : [])]);
+    return members;
   }
 
   /** Everyone but the planner, for work that needs no plan by a model. */
-  workers(): Omit<Members, "model"> {
+  workers(): Omit<Members, "model" | "backup"> {
     const problem = this.reviewProblem(this.current);
     if (problem) throw new Error(problem);
-    const { agents } = this.current;
+    const { agents, reviewer } = this.current;
     const working = Object.keys(agents).filter((id) => agents[id]?.on);
+    this.needPrices(reviewer.includes("/") ? [reviewer] : []);
+    this.needAgentPrices([...working, ...(reviewer in this.options.adapters ? [reviewer] : [])]);
     return {
+      budget: this.budget(),
       agents: Object.fromEntries(working.map((id) => [id, this.agent(id)])),
       reviewer: this.reviewer(),
     };
+  }
+
+  /** The limit for one goal, if there is one. */
+  budget(): BudgetOptions | undefined {
+    const { budgetUsd } = this.current;
+    if (!budgetUsd) return undefined;
+    return { usd: budgetUsd, priceOf: (name) => this.options.providers.price(name) };
   }
 
   /** An agent with the model chosen for it, whether it is on or not. */
   agent(id: string): Agent {
     const adapter = this.options.adapters[id];
     if (!adapter) throw new Error(`There is no agent named ${id}`);
-    return { adapter, model: this.current.agents[id]?.model };
+    const { model, easyModel } = this.current.agents[id] ?? {};
+    return { adapter, model, easyModel };
   }
 
   reviewer(): Reviewer | undefined {
@@ -111,7 +147,7 @@ export class Team {
   /** A model gets a role only after it has shown that it can do it. */
   async change(change: TeamChange): Promise<void> {
     if ("agent" in change) this.agent(change.agent);
-    const model = "planner" in change ? change.planner : modelIn(change, this.options.adapters);
+    const model = modelIn(change, this.options.adapters);
     if (model && !this.proven.has(model)) {
       await probe(this.model(model));
       this.proven.add(model);
@@ -127,13 +163,17 @@ export class Team {
 
   /** The providers whose models have a role. */
   get providersInUse(): string[] {
-    const { planner, reviewer } = this.current;
-    const names = [planner, ...(reviewer.includes("/") ? [reviewer] : [])];
+    const { planner, reviewer, backup } = this.current;
+    const names = [
+      planner,
+      ...(backup ? [backup] : []),
+      ...(reviewer.includes("/") ? [reviewer] : []),
+    ];
     return [...new Set(names.map((name) => name.split("/")[0] ?? ""))];
   }
 
   view() {
-    const { planner, reviewer, agents } = this.current;
+    const { planner, reviewer, agents, backup, budgetUsd } = this.current;
     let problem: string | undefined;
     try {
       this.members();
@@ -143,9 +183,11 @@ export class Team {
     return {
       planner,
       reviewer,
+      ...(backup ? { backup } : {}),
+      ...(budgetUsd ? { budgetUsd } : {}),
       agents: Object.entries(this.options.adapters).map(([id, { label }]) => {
-        const { on = true, model } = agents[id] ?? {};
-        return { id, label, on, ...(model ? { model } : {}) };
+        const { on = true, model, easyModel } = agents[id] ?? {};
+        return { id, label, on, ...defined({ model, easyModel }) };
       }),
       ...(problem ? { problem } : {}),
     };
@@ -153,6 +195,35 @@ export class Team {
 
   private model(name: string): ModelAdapter {
     return this.options.createModel?.(name) ?? this.options.providers.adapter(name);
+  }
+
+  /** What cannot be counted cannot be limited, so a budget without prices would be a lie. */
+  private needPrices(names: string[]): void {
+    const { providers } = this.options;
+    if (!this.current.budgetUsd) return;
+    const unknown = names.find((name) => !providers.price(name));
+    if (!unknown) return;
+    throw new Error(
+      `A budget needs the price of ${unknown}, which is not known. Add it to ${providers.pricesFile}, such as {"${unknown}": {"input": 1, "output": 5}} in dollars for a million tokens, or remove the budget`,
+    );
+  }
+
+  private needAgentPrices(ids: string[]): void {
+    if (!this.current.budgetUsd) return;
+    for (const id of new Set(ids)) {
+      const agent = this.agent(id);
+      const { label, capabilities } = agent.adapter;
+      if (capabilities.reportsCost) continue;
+      const names = [agent.model, agent.easyModel ?? agent.model].map((model) =>
+        pricedAs({ ...agent, model }),
+      );
+      if (names.includes(undefined)) {
+        throw new Error(
+          `${label} does not say what it costs. Choose a model for it, so that the budget can use its price`,
+        );
+      }
+      this.needPrices(names as string[]);
+    }
   }
 
   /** Found now, and not after the agents have worked for half an hour. */
@@ -168,7 +239,10 @@ export class Team {
   }
 }
 
+/** The model that gets a role through this change, if any. */
 function modelIn(change: TeamChange, agents: Record<string, unknown>): string | undefined {
+  if ("planner" in change) return change.planner;
+  if ("backup" in change) return change.backup ?? undefined;
   if (!("reviewer" in change)) return undefined;
   const { reviewer } = change;
   return reviewer === EACH_OTHER || reviewer in agents ? undefined : reviewer;
@@ -180,12 +254,26 @@ function changed(lineup: Lineup, change: TeamChange): Lineup {
     return { ...lineup, planner: change.planner };
   }
   if ("reviewer" in change) return { ...lineup, reviewer: change.reviewer };
-  const { on, model } = lineup.agents[change.agent] ?? { on: true };
-  const next =
-    "on" in change
-      ? { on: change.on, ...(model ? { model } : {}) }
-      : { on, ...(change.model ? { model: change.model } : {}) };
+  if ("backup" in change) {
+    const { backup: _, ...rest } = lineup;
+    if (change.backup) splitName(change.backup);
+    return change.backup ? { ...rest, backup: change.backup } : rest;
+  }
+  if ("budgetUsd" in change) {
+    const { budgetUsd: _, ...rest } = lineup;
+    return change.budgetUsd ? { ...rest, budgetUsd: change.budgetUsd } : rest;
+  }
+  const { agent, ...values } = change;
+  const { on, ...models } = { on: true, ...lineup.agents[agent], ...values };
+  const next = { on, ...defined(models) };
   return { ...lineup, agents: { ...lineup.agents, [change.agent]: next } };
+}
+
+/** Without the entries that have no value. */
+function defined<T extends object>(values: T) {
+  return Object.fromEntries(
+    Object.entries(values).filter(([, value]) => value !== undefined && value !== null),
+  ) as { [Key in keyof T]?: NonNullable<T[Key]> };
 }
 
 async function load(file: string, ids: string[]): Promise<Lineup> {

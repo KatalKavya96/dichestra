@@ -44,9 +44,12 @@ export function openAICompatibleAdapter(
 ): ModelAdapter {
   const { id, model } = options;
   const client = connect(options);
+  // OpenAI's newer models refuse the old name, and other vendors may not know the new one.
+  const limitName =
+    new URL(client.baseURL).hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens";
   return {
     id,
-    async complete({ system, messages, tools, signal }) {
+    async complete({ system, messages, tools, signal, maxOutputTokens }) {
       const response = await client.chat.completions.create(
         {
           model,
@@ -55,6 +58,7 @@ export function openAICompatibleAdapter(
             type: "function",
             function: { name, description, parameters: inputSchema },
           })),
+          ...(maxOutputTokens ? { [limitName]: maxOutputTokens } : {}),
         },
         signal ? { signal } : {},
       );

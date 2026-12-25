@@ -29,12 +29,12 @@ export function anthropicAdapter(options: Access & { id: string; model: string }
   const client = connect(options);
   return {
     id,
-    async complete({ system, messages, tools, signal }) {
+    async complete({ system, messages, tools, signal, maxOutputTokens = 64_000 }) {
       const response = await client.beta.messages
         .stream(
           {
             model,
-            max_tokens: 64_000,
+            max_tokens: maxOutputTokens,
             system,
             // Each step resends the conversation so far, so caching it saves most of the cost.
             cache_control: { type: "ephemeral" },
@@ -64,16 +64,19 @@ function toAnthropic(message: Message): BetaMessageParam {
   return { role: message.role, content: message.blocks.map(toAnthropicBlock) };
 }
 
+/** Another vendor may have named the call, and Anthropic is strict about names. */
+const callId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_");
+
 function toAnthropicBlock(block: Block): Anthropic.Beta.BetaContentBlockParam {
   switch (block.type) {
     case "text":
       return { type: "text", text: block.text };
     case "tool_call":
-      return { type: "tool_use", id: block.id, name: block.name, input: block.input };
+      return { type: "tool_use", id: callId(block.id), name: block.name, input: block.input };
     case "tool_result":
       return {
         type: "tool_result",
-        tool_use_id: block.callId,
+        tool_use_id: callId(block.callId),
         content: block.content,
         is_error: block.isError,
       };

@@ -234,6 +234,55 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     expect(problems.filter((text) => !text.includes("409"))).toEqual([]);
   });
 
+  it("keeps a goal within a budget, and lets a backup take over", async () => {
+    const planner = scriptedModel([[["report_ready", { word: "ready" }]], "Done"]);
+    const backup = scriptedModel([
+      [["report_ready", { word: "ready" }]],
+      "Done",
+      [["submit_plan", { ...PLAN, tasks: [{ ...PLAN.tasks[0], difficulty: "easy" }] }]],
+      "The endpoint is there.",
+    ]);
+    const byName = (name: string) => (name === "openai/gpt-5-mini" ? backup : planner).model;
+    const { server } = await startServer((name) => ({ ...byName(name), id: name }));
+    const { page, problems } = await open(server.url);
+    await page.getByRole("button", { name: "Choose who plans" }).click();
+    const models = page.locator(".models");
+    const save = async (label: string, text: string) => {
+      const field = models.getByLabel(label, { exact: true });
+      await field.fill(text);
+      await field.press("Enter");
+    };
+    await save("Budget for one goal, in dollars", "a lot");
+    await models.getByText("Too small").waitFor();
+    await save("Budget for one goal, in dollars", "4");
+    await models.getByText("Codex does not say what it costs").waitFor();
+    await save("Model for Codex", "gpt-5");
+    await models.getByText("Codex does not say what it costs").waitFor({ state: "detached" });
+    await save("Model of Claude Code for easy tasks", "haiku");
+    const post = (change: object) =>
+      page.evaluate(async (body) => {
+        const headers = { authorization: `Bearer ${sessionStorage.getItem("dichestra-token")}` };
+        return (await fetch("/api/team", { method: "POST", headers, body })).status;
+      }, JSON.stringify(change));
+    expect(await post({ planner: "openai/gpt-5" })).toBe(200);
+    expect(await post({ backup: "openai/gpt-5-mini" })).toBe(200);
+    await page.waitForTimeout(800); // until the layout is saved
+    await page.reload();
+    await models.locator(".role", { hasText: "Takes over" }).getByText("gpt-5-mini").waitFor();
+    await inspect(page, "8-budget");
+
+    // The first planner has no replies left, so the backup has to plan.
+    await page.getByLabel("Goal", { exact: true }).fill("Add a health endpoint");
+    await page.keyboard.press("Enter");
+    await page.getByText("openai/gpt-5-mini takes over").waitFor();
+    await page.getByText("easy", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Start the agent" }).click();
+    await page.getByText("The endpoint is there.").waitFor();
+    await page.getByText("of $4.00 spent").waitFor();
+    await inspect(page, "9-spent");
+    expect(problems.filter((text) => !text.includes("40"))).toEqual([]);
+  });
+
   it("sends a change request back to the coordinator", async () => {
     const smaller = { ...PLAN, summary: "Only the API", tasks: PLAN.tasks.slice(0, 1) };
     const { model, results } = scriptedModel([[["submit_plan", PLAN]], [["submit_plan", smaller]]]);

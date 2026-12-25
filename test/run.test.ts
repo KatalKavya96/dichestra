@@ -4,6 +4,8 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { claudeCodeAdapter } from "../src/agents/claude-code.js";
 import { codexAdapter } from "../src/agents/codex.js";
+import type { AgentEvent } from "../src/agents/types.js";
+import { Budget, type BudgetState } from "../src/budget/budget.js";
 import type { LogEntry } from "../src/event-log.js";
 import { git } from "../src/git.js";
 import { findOverlaps, run } from "../src/run.js";
@@ -242,4 +244,62 @@ it("does not start agents when nobody can approve the plan", async () => {
     });
   });
   expect(failure).toMatchObject({ code: 2, stderr: expect.stringContaining("--yes") });
+});
+
+const both = [claudeCodeAdapter(FAKE_AGENT), codexAdapter(FAKE_AGENT)].map((adapter) => ({
+  adapter,
+}));
+
+it("lets another agent finish, in the same checkout, what one could not", async () => {
+  const cwd = await tempRepo();
+  const switches: AgentEvent[] = [];
+  const report = await run({
+    ...{ cwd, limits, others: both },
+    threads: [
+      // Both get this script, so the second one fails too. What counts is that it was asked.
+      thread("claude", { write: { "a.txt": "half\n" }, stderr: "Plan limit reached", exit: 1 }),
+      // Reaching our own limit is no reason to spend more.
+      thread("codex", {
+        emit: [{ type: "turn.failed", error: { message: "budget reached" } }],
+      }),
+    ],
+    onEvent: (id, event) => {
+      if (event.type === "switched") switches.push({ ...event, reason: `${id}: ${event.reason}` });
+    },
+  });
+  expect(switches).toMatchObject([
+    {
+      ...{ from: "Claude Code", to: "Codex" },
+      reason: expect.stringContaining("claude: Plan limit reached"),
+    },
+  ]);
+  expect(report.threads).toMatchObject([
+    { agent: "Codex", files: ["a.txt"] },
+    { agent: "Codex", limit: "budget" },
+  ]);
+});
+
+it("sets money aside for each agent, and counts what it really cost", async () => {
+  const states: BudgetState[] = [];
+  const budget = new Budget(1, (state) => states.push(state));
+  await run({
+    cwd: await tempRepo(),
+    limits,
+    spending: { budget, priceOf: () => ({ input: 100, output: 1000 }) },
+    threads: [
+      thread("claude", { emit: [claudeResult()] }),
+      { ...thread("codex", { emit: [codexTurn] }), model: "gpt-x" },
+    ],
+  });
+  expect(states[1]).toEqual({ limit: 1, spent: 0, held: 0.7 });
+  // Claude Code said $0.02. For Codex it is 100 tokens in and 5 out.
+  expect(budget.state.spent).toBeCloseTo(0.02 + 0.01 + 0.005);
+  expect(budget.state.held).toBeCloseTo(0);
+
+  const cwd = await tempRepo();
+  const poor = { budget: new Budget(0.01), priceOf: () => undefined };
+  await expect(
+    run({ cwd, limits, spending: poor, threads: [thread("claude", {})] }),
+  ).rejects.toThrow("does not allow more");
+  expect((await git(cwd, ["worktree", "list"])).trim().split("\n")).toHaveLength(1);
 });

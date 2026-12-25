@@ -1,5 +1,7 @@
 import { z } from "zod";
+import type { Agent } from "../agents/types.js";
 import { covers, normalizePath } from "../ownership.js";
+import type { ThreadSpec } from "../run.js";
 
 export const MAX_TASKS = 4;
 const MAX_TASKS_PER_AGENT = 2;
@@ -11,6 +13,7 @@ export interface PlannedTask {
   goal: string;
   owns: string[];
   done_when: string;
+  difficulty?: "easy" | "normal" | undefined;
 }
 
 export interface Plan {
@@ -18,7 +21,14 @@ export interface Plan {
   tasks: PlannedTask[];
 }
 
-export function planSchema(agents: string[]) {
+const difficulty = z
+  .enum(["easy", "normal"])
+  .describe(
+    "easy: small, clear, and quick to check, so a cheaper model does it. When in doubt, normal",
+  );
+
+/** With `easy`, the plan also says which tasks a cheaper model can do. */
+export function planSchema(agents: string[], easy = false) {
   return z.strictObject({
     summary: z.string().min(1).describe("The approach, in one to three sentences"),
     tasks: z
@@ -39,6 +49,7 @@ export function planSchema(agents: string[]) {
             .min(1)
             .describe("Files and directories only this task may change. No patterns."),
           done_when: z.string().min(1).describe("How the agent can check that it is finished"),
+          ...((easy ? { difficulty } : {}) as { difficulty?: typeof difficulty }),
         }),
       )
       .min(1)
@@ -82,6 +93,17 @@ export function checkPlan(plan: Plan): { plan: Plan } | { problems: string[] } {
     }
   });
   return problems.length > 0 ? { problems } : { plan: { ...plan, tasks } };
+}
+
+/** Who does a task, and with which of the agent's models. */
+export function threadFor(task: PlannedTask, agents: Record<string, Agent>): ThreadSpec {
+  const { id, title, owns, difficulty } = task;
+  const { adapter, model, easyModel } = agents[task.agent] as Agent;
+  const thread = { id, title, owns, adapter, prompt: taskPrompt(task) };
+  // The cheaper model gets one try. If that is not good enough, the usual one corrects it.
+  return difficulty === "easy" && easyModel
+    ? { ...thread, model: easyModel, fixer: { adapter, model } }
+    : { ...thread, model };
 }
 
 /** The prompt an agent gets for its task. */

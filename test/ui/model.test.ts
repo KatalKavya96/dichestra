@@ -138,3 +138,23 @@ it("keeps what an audit measured before and after the work", () => {
     ],
   });
 });
+
+it("shows the budget, and counts what both agents used when one took over", () => {
+  const used = { usage, costUsd: 0.1 };
+  const taken = { type: "switched", from: "Claude Code", to: "Codex", reason: "Limit" };
+  const run = applyEntries(NO_RUNS, [
+    entry("coordinator", "goal", { goal: "Build it", model: "a/one" }),
+    entry("coordinator", "switched", { type: "switched", from: "a/one", to: "b/two", reason: "x" }),
+    entry(null, "budget", { limit: 5, spent: 0, held: 3.5 }),
+    started("api"),
+    entry("api", "switched", { ...taken, used }),
+    entry("api", "thread_finished", { status: "completed", files: [], usage, costUsd: null }),
+    entry(null, "budget", { limit: 5, spent: 0.3, held: 0 }),
+  ]).byId.r1;
+  expect(run).toMatchObject({
+    ...{ budget: { limit: 5, spent: 0.3, held: 0 }, model: "a/one, then b/two" },
+    threads: { api: { agent: "Codex", status: "finished" } },
+    usage: { "Claude Code": { calls: 1, costUsd: 0.1 }, Codex: { calls: 1 } },
+  });
+  expect(run?.items.map(({ kind }) => kind)).toContain("switched");
+});

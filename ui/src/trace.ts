@@ -46,6 +46,17 @@ interface Work {
   command?: string;
   durationMs?: number;
   usage?: Usage | null;
+  used?: { usage: Usage | null };
+}
+
+/** Of two agents that worked on one thing, one after the other. */
+function sum(first: Usage | null = null, second: Usage | null = null): Usage | null {
+  if (!first || !second) return first ?? second;
+  return {
+    inputTokens: first.inputTokens + second.inputTokens,
+    cachedInputTokens: first.cachedInputTokens + second.cachedInputTokens,
+    outputTokens: first.outputTokens + second.outputTokens,
+  };
 }
 
 /** Works out from the log what ran when, inside what. Entries must be of one run. */
@@ -135,7 +146,7 @@ export function buildTrace(entries: HubEntry[]): Trace {
         closeAll(`${id}/work/`);
         close(`${id}/work`, entry, {
           failed: data.status !== "completed",
-          usage: data.usage ?? null,
+          usage: sum(open.get(`${id}/work`)?.usage, data.usage),
         });
         break;
       case "work_started": {
@@ -149,11 +160,15 @@ export function buildTrace(entries: HubEntry[]): Trace {
         closeAll(`${id}/${data.kind}/`);
         close(`${id}/${data.kind}`, entry, {
           failed: data.status !== "completed",
-          usage: data.usage ?? null,
+          usage: sum(open.get(`${id}/${data.kind}`)?.usage, data.usage),
         });
         break;
       case "review":
         actor?.children.findLast(({ kind }) => kind === "step")?.entries.push(seq);
+        break;
+      case "switched":
+        parent?.entries.push(seq);
+        if (parent && data.used) parent.usage = data.used.usage;
         break;
       case "tool": {
         const span = add(parent, {

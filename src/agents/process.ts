@@ -1,5 +1,5 @@
 import { childEnv, runGroup, startError } from "../process-group.js";
-import type { AgentAdapter, AgentEvent, AgentJob, Usage } from "./types.js";
+import type { AgentAdapter, AgentEvent, AgentJob, ResultEvent, Usage } from "./types.js";
 
 export type AgentStatus = "completed" | "failed" | "timed_out" | "cancelled";
 
@@ -12,6 +12,8 @@ export interface AgentOutcome {
   durationMs: number;
   /** The end of the agent's stderr. */
   stderr: string;
+  /** Set if it stopped at a limit that we gave it. Another agent would not get further. */
+  limit?: "budget" | "turns";
 }
 
 export interface RunAgentOptions {
@@ -41,6 +43,7 @@ export async function runAgent(
     costUsd: result?.costUsd ?? null,
     durationMs: Date.now() - startedAt,
     stderr: stderr.trim(),
+    ...(result?.limit ? { limit: result.limit } : {}),
   });
   if (signal?.aborted) return finish("cancelled", "Cancelled before it started");
 
@@ -85,8 +88,6 @@ export async function runAgent(
   const reason = result && !result.ok ? result.text : stderr.trim().split("\n").at(-1);
   return finish("failed", reason || `Exited with code ${exit.code} and no result`, result);
 }
-
-type ResultEvent = Extract<AgentEvent, { type: "result" }>;
 
 /** The last result decides the outcome, but usage adds up across turns. */
 function mergeResults(previous: ResultEvent | undefined, next: ResultEvent): ResultEvent {

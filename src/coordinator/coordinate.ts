@@ -1,21 +1,17 @@
 import type { Agent, AgentEvent, AgentLimits, Usage } from "../agents/types.js";
+import type { BudgetState } from "../budget/budget.js";
+import { type BudgetOptions, modelWithin, openBudget } from "../budget/spending.js";
 import type { MemoryEvent } from "../memory/server.js";
 import { MemoryStore } from "../memory/store.js";
+import { withBackup } from "../models/backup.js";
 import type { ModelAdapter } from "../models/types.js";
 import { type MergeReport, Pipeline, type PipelineEvent } from "../pipeline/pipeline.js";
 import type { Reviewer } from "../pipeline/review.js";
 import { redact } from "../redact.js";
-import {
-  memoryFile,
-  type RunReport,
-  type RunSession,
-  run,
-  startRun,
-  type ThreadSpec,
-} from "../run.js";
+import { memoryFile, type RunReport, type RunSession, run, startRun } from "../run.js";
 import { excludeStateDir, findRepoRoot, resolveCommit } from "../worktree.js";
 import { runLoop, ToolError, toolEvents } from "./loop.js";
-import { checkPlan, MAX_TASKS, type Plan, planSchema, taskPrompt } from "./plan.js";
+import { checkPlan, MAX_TASKS, type Plan, planSchema, threadFor } from "./plan.js";
 import { repoTools, tool } from "./repo-tools.js";
 
 const MAX_STEPS = 40;
@@ -39,6 +35,9 @@ export interface CoordinateOptions {
   earlier?: EarlierGoal[];
   session?: RunSession;
   model: ModelAdapter;
+  /** Continues the conversation if the model fails. */
+  backup?: ModelAdapter | undefined;
+  budget?: BudgetOptions | undefined;
   /** The agents that tasks can be given to, by name. */
   agents: Record<string, Agent>;
   /** Reviews the work. Without one, the agents review each other's. */
@@ -58,6 +57,8 @@ export interface CoordinateResult {
   text: string;
   usage: Usage;
   logFile: string;
+  /** Missing if there was no budget. */
+  budget?: BudgetState;
   /** Missing if no agents were started. */
   report?: RunReport;
   /** Missing if merging was turned off or never reached. */
@@ -71,13 +72,14 @@ class Cancelled extends Error {}
 
 /** Turns one goal into a plan, runs it once approved, and sums up the outcome. */
 export async function coordinate(options: CoordinateOptions): Promise<CoordinateResult> {
-  const { goal, model, agents, limits, signal, approve, onEvent } = options;
+  const { goal, agents, limits, signal, approve, onEvent } = options;
   const repo = await findRepoRoot(options.cwd);
   const baseCommit = await resolveCommit(repo, options.baseRef ?? "HEAD");
   await excludeStateDir(repo);
   const session = options.session ?? startRun(repo);
   const { log } = session;
-  log.append("coordinator", "goal", { goal, model: model.id, baseCommit });
+  log.append("coordinator", "goal", { goal, model: options.model.id, baseCommit });
+  const spending = openBudget(options.budget, log);
 
   let pipeline: Pipeline | undefined;
   let plans = 0;
@@ -89,16 +91,22 @@ export async function coordinate(options: CoordinateOptions): Promise<Coordinate
     onEvent?.("coordinator", event);
   };
 
+  const model = withBackup(
+    modelWithin(options.model, spending),
+    options.backup && modelWithin(options.backup, spending),
+    (change) => tell({ type: "switched", ...change }),
+  );
   const events = toolEvents(tell);
 
+  const hasEasyModel = Object.values(agents).some(({ easyModel }) => easyModel);
   const submitPlan = tool({
     name: "submit_plan",
     description:
       "Submit the plan. The user reviews it, then the agents run, and you get their results back. This can take many minutes. The agents run only once.",
-    input: planSchema(Object.keys(agents)),
+    input: planSchema(Object.keys(agents), hasEasyModel),
     async run(submitted) {
       if (report) throw new ToolError("The agents have already run. Sum up the results instead.");
-      const checked = checkPlan(submitted);
+      const checked = checkPlan(submitted as Plan);
       if ("problems" in checked) {
         throw new ToolError(`Fix these problems:\n- ${checked.problems.join("\n- ")}`);
       }
@@ -111,23 +119,15 @@ export async function coordinate(options: CoordinateOptions): Promise<Coordinate
       if (decision.type === "change") {
         throw new ToolError(`The user wants changes: ${redact(decision.feedback)}`);
       }
-      const threads = plan.tasks.map((task): ThreadSpec => {
-        const { adapter, model: agentModel } = agents[task.agent] as (typeof agents)[string];
-        return {
-          id: task.id,
-          adapter,
-          title: task.title,
-          owns: task.owns,
-          prompt: taskPrompt(task),
-          ...(agentModel ? { model: agentModel } : {}),
-        };
-      });
+      const threads = plan.tasks.map((task) => threadFor(task, agents));
       report = await run({
         cwd: repo,
         threads,
         limits,
         baseRef: baseCommit,
         shareMemory: true,
+        others: Object.values(agents),
+        spending,
         session,
         ...(pipeline ? { note: pipeline.promptNote } : {}),
         ...(signal ? { signal } : {}),
@@ -140,13 +140,19 @@ export async function coordinate(options: CoordinateOptions): Promise<Coordinate
 
   const usage: Usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
   const result = { usage, logFile: log.file, cancelled: false };
-  const withReport = () => ({ ...(report ? { report } : {}), ...(merge ? { merge } : {}) });
+  const withReport = () => ({
+    ...(spending ? { budget: spending.budget.state } : {}),
+    ...(report ? { report } : {}),
+    ...(merge ? { merge } : {}),
+  });
   try {
     if (options.merge) {
       pipeline = await Pipeline.open({
-        ...{ repo, baseCommit, session, limits, signal, onEvent },
+        ...{ repo, baseCommit, session, limits, spending, signal, onEvent },
         agents: Object.values(agents),
         reviewer: options.reviewer,
+        // It has read the code already, and it is there even if an agent's plan has run out.
+        backupReviewer: { api: options.model },
       });
     }
     const system = systemPrompt(Object.values(agents).map(({ adapter }) => adapter.label));

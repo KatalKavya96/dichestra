@@ -76,3 +76,29 @@ it("opens without a key, and says what is missing", async () => {
   await writeFile(file, "{");
   await expect(openTeam({}, repo)).rejects.toThrow("Correct or delete it");
 });
+
+it("does not promise to keep a budget without knowing every price", async () => {
+  const createModel = (id: string) => capable(id).model;
+  const { team, file } = await openTeam({ createModel });
+  await team.change({ budgetUsd: 5 });
+  await team.change({ backup: "openai/gpt-5" });
+  expect(() => team.members()).toThrow("Codex does not say what it costs. Choose a model");
+  await team.change({ agent: "codex", model: "gpt-5" });
+  const { budget, backup } = team.members();
+  expect([budget?.usd, backup?.id]).toEqual([5, "openai/gpt-5"]);
+  expect(budget?.priceOf("openai/gpt-5")?.output).toBeGreaterThan(0);
+
+  await team.change({ agent: "codex", easyModel: "gpt-secret" });
+  expect(() => team.members()).toThrow("needs the price of openai/gpt-secret");
+  await team.change({ agent: "codex", easyModel: null });
+  await team.change({ backup: "own/new" });
+  expect(() => team.members()).toThrow("needs the price of own/new");
+  await team.change({ backup: null });
+  await team.change({ budgetUsd: null });
+  expect(team.members()).toMatchObject({ budget: undefined, backup: undefined });
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+    planner: "anthropic/claude-opus-5-6",
+    reviewer: EACH_OTHER,
+    agents: { claude: { on: true }, codex: { on: true, model: "gpt-5" } },
+  });
+});

@@ -1,3 +1,5 @@
+import type { Price } from "../budget/prices.js";
+
 /**
  * Token usage in one vendor-neutral shape.
  *
@@ -28,7 +30,26 @@ export type AgentEvent =
   | { type: "tool_result"; id: string; ok: boolean; output: string }
   | { type: "plan_limits"; limits: PlanLimit[] }
   | { type: "warning"; message: string }
-  | { type: "result"; ok: boolean; text: string; usage: Usage | null; costUsd: number | null };
+  | ResultEvent
+  /** Someone else goes on with the work. */
+  | {
+      type: "switched";
+      from: string;
+      to: string;
+      reason: string;
+      /** What the first one had used, if it was an agent. */
+      used?: { usage: Usage | null; costUsd: number | null };
+    };
+
+export interface ResultEvent {
+  type: "result";
+  ok: boolean;
+  text: string;
+  usage: Usage | null;
+  costUsd: number | null;
+  /** Set if the agent stopped at a limit that we gave it. */
+  limit?: "budget" | "turns";
+}
 
 export interface AgentLimits {
   timeoutMs: number;
@@ -51,17 +72,23 @@ export interface AgentJob {
   mcp?: McpServerRef;
   /** The agent may look but not change files. For reviewers. */
   readOnly?: boolean;
+  /** The agent has to stop by itself when this is used up. */
+  budget?: { usd: number; price?: Price };
 }
 
 /** An agent that work can be given to. */
 export interface Agent {
   adapter: AgentAdapter;
   model?: string | undefined;
+  /** A cheaper model, for tasks that are easy. */
+  easyModel?: string | undefined;
 }
 
 export interface AgentCapabilities {
   maxTurns: boolean;
+  /** If it does not, a budget needs the price of its model, from this provider's list. */
   reportsCost: boolean;
+  priceFrom?: string;
 }
 
 export interface CommandSpec {

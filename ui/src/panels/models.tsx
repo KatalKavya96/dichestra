@@ -19,6 +19,8 @@ const SHOWN = 30;
 /** The ids are also what a screen reader hears while something is dragged. */
 const PLANS = "Plans";
 const REVIEWS = "Reviews";
+const BACKUP = "Takes over";
+const BUDGET = "Budget";
 
 /** The usual ten pixels per key press would take half a minute to reach a role. */
 const SENSORS = [PointerSensor, KeyboardSensor.configure({ offset: 40 })];
@@ -42,8 +44,9 @@ export function ModelsPanel() {
 
   const assign: Assign = async (role, change) => {
     if (busy) return;
-    const name = "planner" in change ? change.planner : "reviewer" in change ? change.reviewer : "";
-    const text = name.includes("/") ? `Testing ${name} with a tiny task…` : "Saving…";
+    const [name] = Object.values(change).filter((value) => typeof value === "string");
+    const isTested = !("agent" in change) && name?.includes("/");
+    const text = isTested ? `Testing ${name} with a tiny task…` : "Saving…";
     setNote({ role, text, bad: false });
     try {
       useStore.setState({ team: await api.changeTeam(change) });
@@ -65,8 +68,14 @@ export function ModelsPanel() {
       onDragEnd={({ canceled, operation: { source, target } }) => {
         if (canceled || !source || !target) return;
         const name = String(source.id);
-        const change = target.id === PLANS ? { planner: name } : { reviewer: name };
-        void assign(String(target.id), change);
+        const role = String(target.id);
+        const change =
+          role === PLANS
+            ? { planner: name }
+            : role === BACKUP
+              ? { backup: name }
+              : { reviewer: name };
+        void assign(role, change);
       }}
     >
       <div className="models">
@@ -75,6 +84,19 @@ export function ModelsPanel() {
           <Role id={PLANS} accept="model" hint="Reads the code and splits up the work">
             <ModelName name={team.planner} />
             {noteFor(PLANS)}
+          </Role>
+          <Role id={BACKUP} accept="model" hint="Steps in if the model that plans fails">
+            {team.backup ? <ModelName name={team.backup} /> : <p className="member">Nobody</p>}
+            {team.backup && (
+              <button
+                type="button"
+                className="link small"
+                onClick={() => assign(BACKUP, { backup: null })}
+              >
+                Do without
+              </button>
+            )}
+            {noteFor(BACKUP)}
           </Role>
           <Role id={REVIEWS} accept={["model", "agent"]} hint="Looks for mistakes before a merge">
             <Reviewer team={team} />
@@ -102,6 +124,19 @@ export function ModelsPanel() {
               <AgentRow key={agent.id} agent={agent} assign={assign} />
             ))}
             {noteFor("Builds")}
+          </div>
+          <div className="role">
+            <h2>{BUDGET}</h2>
+            <p className="quiet">
+              The most that one goal may cost. It is counted at API prices, also if you have a plan.
+            </p>
+            <BudgetField budgetUsd={team.budgetUsd} assign={assign} />
+            {noteFor(BUDGET)}
+            {team.problem && (
+              <p className="problem small" role="alert">
+                {team.problem}
+              </p>
+            )}
           </div>
           <section aria-label="Providers" className="providers">
             {team.providers.map((provider) => (
@@ -161,12 +196,59 @@ function Grip({ id, type, name }: { id: string; type: "model" | "agent"; name: s
   );
 }
 
+/** Saves when you leave it or press Enter. */
+function SavedInput(props: {
+  label: string;
+  /** The same in short, for the eye. */
+  caption?: string;
+  placeholder: string;
+  value: string | undefined;
+  save: (text: string) => void;
+}) {
+  const { label, caption, placeholder, value = "", save } = props;
+  const input = (
+    <input
+      key={value}
+      aria-label={label}
+      placeholder={placeholder}
+      defaultValue={value}
+      onBlur={({ target }) => {
+        const text = target.value.trim();
+        if (text !== value) save(text);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+    />
+  );
+  if (!caption) return input;
+  return (
+    <div className="captioned">
+      <span className="quiet small" aria-hidden="true">
+        {caption}
+      </span>
+      {input}
+    </div>
+  );
+}
+
+function BudgetField({ budgetUsd, assign }: { budgetUsd: number | undefined; assign: Assign }) {
+  return (
+    <div className="budget-field">
+      <span aria-hidden="true">$</span>
+      <SavedInput
+        label="Budget for one goal, in dollars"
+        placeholder="No limit"
+        value={budgetUsd?.toString()}
+        // Zero is refused. NaN would arrive as null, which removes the limit.
+        save={(text) => assign(BUDGET, { budgetUsd: text ? Number(text) || 0 : null })}
+      />
+    </div>
+  );
+}
+
 function AgentRow({ agent, assign }: { agent: TeamView["agents"][number]; assign: Assign }) {
-  const { id, label, on, model = "" } = agent;
-  const save = (text: string) => {
-    const chosen = text.trim();
-    if (chosen !== model) void assign("Builds", { agent: id, model: chosen || null });
-  };
+  const { id, label, on, model, easyModel } = agent;
   return (
     <div className="agent-row">
       <div className="row">
@@ -181,15 +263,19 @@ function AgentRow({ agent, assign }: { agent: TeamView["agents"][number]; assign
           {on ? "On" : "Off"}
         </label>
       </div>
-      <input
-        key={model}
-        aria-label={`Model for ${label}`}
-        placeholder="Model: its own default"
-        defaultValue={model}
-        onBlur={({ target }) => save(target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-        }}
+      <SavedInput
+        label={`Model for ${label}`}
+        caption="Model"
+        placeholder="Its own default"
+        value={model}
+        save={(text) => assign("Builds", { agent: id, model: text || null })}
+      />
+      <SavedInput
+        label={`Model of ${label} for easy tasks`}
+        caption="Easy tasks"
+        placeholder="The same"
+        value={easyModel}
+        save={(text) => assign("Builds", { agent: id, easyModel: text || null })}
       />
       <button
         type="button"
@@ -305,13 +391,18 @@ function ProviderView(props: {
 
 function ModelRow(props: { name: string; model: ListedModel; assign: Assign; busy: boolean }) {
   const { name, model, assign, busy } = props;
-  const { id, contextTokens } = model;
+  const { id, contextTokens, price } = model;
   return (
     <li className="row model-row">
       <Grip id={name} type="model" name={id} />
       {contextTokens && (
         <span className="agent" title="How much it can read at once">
           {contextTokens.toLocaleString()} tokens
+        </span>
+      )}
+      {price && (
+        <span className="agent" title="For a million tokens in, and a million out">
+          ${price.input} / ${price.output}
         </span>
       )}
       <span className="row-actions">
@@ -323,6 +414,15 @@ function ModelRow(props: { name: string; model: ListedModel; assign: Assign; bus
           onClick={() => assign(PLANS, { planner: name })}
         >
           Plan
+        </button>
+        <button
+          type="button"
+          className="link small"
+          disabled={busy}
+          aria-label={`Let ${id} take over`}
+          onClick={() => assign(BACKUP, { backup: name })}
+        >
+          Backup
         </button>
         <button
           type="button"

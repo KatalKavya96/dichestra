@@ -143,3 +143,32 @@ it("ignores events it does not know", () => {
     }
   }
 });
+
+describe("budgets", () => {
+  const price = { input: 2, output: 10 };
+  const withBudget = { ...job, budget: { usd: 0.5, price } };
+
+  it("lets each agent's own program stop at the limit", () => {
+    expect(claudeCodeAdapter().command(withBudget).args.join(" ")).toContain(
+      "--max-budget-usd 0.5",
+    );
+    // Codex counts tokens. One of output is the unit, and input weighs a fifth of that.
+    const codex = codexAdapter().command(withBudget).args.join(" ");
+    expect(codex).toContain("features.rollout_budget.limit_tokens=50000");
+    expect(codex).toContain("features.rollout_budget.prefill_token_weight=0.2");
+    expect(codexAdapter().command(job).args.join(" ")).not.toContain("budget");
+  });
+
+  it("tells a limit from a failure, since another agent would not get further", () => {
+    const over = claudeResult({ subtype: "error_max_budget_usd", is_error: true });
+    expect(claudeCodeAdapter().createParser()(over)).toMatchObject([
+      { ok: false, limit: "budget" },
+    ]);
+    const turns = claudeResult({ subtype: "error_max_turns", is_error: true });
+    expect(claudeCodeAdapter().createParser()(turns)).toMatchObject([{ limit: "turns" }]);
+    const failed = (message: string) =>
+      codexAdapter().createParser()({ type: "turn.failed", error: { message } })[0];
+    expect(failed("budget reached")).toMatchObject({ limit: "budget" });
+    expect(failed("You've hit your usage limit")).not.toHaveProperty("limit");
+  });
+});
