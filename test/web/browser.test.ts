@@ -7,6 +7,7 @@ import path from "node:path";
 import axe from "axe-core";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import type { Hub } from "../../src/web/hub.js";
 import { scriptedModel } from "../coordinator/helpers.js";
 import { PLAN, startServer } from "./helpers.js";
 
@@ -302,6 +303,57 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     await page.locator(".diff .add").getByText("GET /health").waitFor();
     await page.getByRole("button", { name: "Merge into my branch" }).waitFor();
     await inspect(page, "10-decide");
+    expect(problems).toEqual([]);
+  });
+
+  it("shows what an audit measured", async () => {
+    const { server } = await startServer(scriptedModel([]).model);
+    const { page, problems } = await open(server.url);
+    await page.getByRole("button", { name: "Find out what your Python tests miss" }).click();
+    const panel = page.locator(".audit");
+    await panel.getByLabel("Files or folders with code").fill("shop");
+    await panel.getByRole("button", { name: "Measure" }).click();
+    await page.locator(".chat").getByText('There is no committed Python code in "shop"').waitFor();
+
+    // The measuring itself has its own tests, with the real tools.
+    const { hub } = server as unknown as { hub: Hub };
+    let seq = 0;
+    const push = (type: string, data: object) =>
+      hub.push("20990101-000000-ab12", {
+        ...{ seq: seq++, at: new Date().toISOString(), thread: "coordinator", type },
+        data: { type, ...data },
+      });
+    const file = "shop/pricing.py";
+    push("goal", { goal: "Audit shop", audit: true });
+    push("measured", {
+      ...{ when: "before", durationMs: 1000 },
+      coverage: [{ file, lines: 8, covered: 8, missing: [] }],
+      mutants: {
+        ...{ total: 500, tested: 4, killed: 3, unclear: 0 },
+        survivors: [
+          {
+            ...{ name: "x", file, line: 6, reached: true },
+            diff: `--- ${file}\n+++ ${file}\n@@ -1 +1 @@\n-if n >= 10:\n+if n > 10:`,
+          },
+        ],
+      },
+      unsafe: [
+        {
+          ...{ rule: "B602", name: "shell", file, line: 5, severity: "high", confidence: "high" },
+          ...{ problem: "Starts a shell", code: "call(name, shell=True)" },
+        },
+      ],
+    });
+    push("plan_submitted", { number: 1, plan: PLAN });
+    await panel.getByText("The tests notice 3 of 4 small changes to the code (75%).").waitFor();
+    await panel.getByText("4 of 500 possible changes were tried").waitFor();
+    await panel.getByText("1 missed change in").click();
+    expect(await panel.locator("pre").innerText()).toBe("-if n >= 10:\n+if n > 10:");
+    await panel.getByText("Starts a shell").waitFor();
+    // Nobody could answer a change request, because no model made this plan.
+    await page.getByRole("button", { name: "Start 2 tasks" }).waitFor();
+    expect(await page.getByRole("button", { name: "Ask for changes" }).count()).toBe(0);
+    await inspect(page, "11-audit");
     expect(problems).toEqual([]);
   });
 

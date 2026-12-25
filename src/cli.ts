@@ -5,7 +5,9 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { claudeCodeAdapter } from "./agents/claude-code.js";
 import { codexAdapter } from "./agents/codex.js";
-import type { AgentEvent, AgentLimits } from "./agents/types.js";
+import type { AgentEvent, AgentLimits, Usage } from "./agents/types.js";
+import { audit, type Measured } from "./audit/audit.js";
+import { isSerious, number, score } from "./audit/numbers.js";
 import { type CoordinateResult, coordinate, type PlanDecision } from "./coordinator/coordinate.js";
 import type { Plan } from "./coordinator/plan.js";
 import type { MemoryEvent } from "./memory/server.js";
@@ -37,6 +39,8 @@ const HELP = `Run Claude Code and Codex side by side on the current repository.
 Usage:
   dichestra goal "<goal>"                            a coordinator plans the work, you
                                                      approve it, then the agents run
+  dichestra audit <path>...                          measure what the tests of your Python
+                                                     code miss, then let agents close the gaps
   dichestra ui                                       the same in your browser, as a chat
   dichestra run --claude "<task>" --codex "<task>"   split: each agent gets its own task
                                                      and they share memory
@@ -109,12 +113,21 @@ async function main(): Promise<number> {
     return 0;
   }
   const goal = positionals[0] === "goal" ? positionals.slice(1).join(" ").trim() : "";
+  const paths = positionals[0] === "audit" ? positionals.slice(1) : [];
   const ui = positionals.length === 1 && positionals[0] === "ui";
-  if (!goal && !ui && (positionals.length !== 1 || positionals[0] !== "run")) {
+  if (
+    !goal &&
+    !ui &&
+    paths.length === 0 &&
+    (positionals.length !== 1 || positionals[0] !== "run")
+  ) {
     process.stderr.write(HELP);
     return 2;
   }
-  if ((goal || ui) && (values.both ?? values.claude ?? values.codex) !== undefined) {
+  if (
+    (goal || ui || paths.length > 0) &&
+    (values.both ?? values.claude ?? values.codex) !== undefined
+  ) {
     throw new Error(
       "--claude, --codex and --both belong to dichestra run. A goal is split for you",
     );
@@ -174,6 +187,27 @@ async function main(): Promise<number> {
     if (!controller.signal.aborted) await once(controller.signal, "abort");
     await server.close();
     return 0;
+  }
+
+  if (paths.length > 0) {
+    const result = await audit({
+      ...{ cwd: repo, paths, limits, baseRef: values.base, signal: controller.signal },
+      ...team.workers(),
+      onEvent: printEvent,
+      approve: async (plan) => {
+        printPlan(plan);
+        if (values.yes) return { type: "approve" };
+        // Measuring is useful by itself, so without a terminal it just ends here.
+        if (!process.stdin.isTTY) return { type: "cancel" };
+        const answer = await ask("Start these agents? [y/N] ", controller);
+        return { type: /^y(es)?$/i.test(answer ?? "") ? "approve" : "cancel" };
+      },
+    });
+    const code = printGoalResult(result);
+    if (result.merge && result.report && !result.cancelled) {
+      await offerMerge(result.merge, result.report, controller);
+    }
+    return code;
   }
 
   if (goal) {
@@ -307,15 +341,16 @@ function printPlan(plan: Plan): void {
   process.stdout.write(`${lines.join("\n")}\n\n`);
 }
 
-function printGoalResult(result: CoordinateResult): number {
+function printGoalResult(result: Omit<CoordinateResult, "usage"> & { usage?: Usage }): number {
   const { report, usage } = result;
   if (report) printReport(report);
   if (result.merge) printMerge(result.merge);
   if (result.cancelled) process.stdout.write("\nCancelled.\n");
   if (result.error) process.stderr.write(`\nStopped by a problem: ${result.error}\n`);
-  process.stdout.write(
-    `\nCoordinator: ${usage.inputTokens} tokens in (${usage.cachedInputTokens} cached), ${usage.outputTokens} out\n`,
-  );
+  if (usage)
+    process.stdout.write(
+      `\nCoordinator: ${usage.inputTokens} tokens in (${usage.cachedInputTokens} cached), ${usage.outputTokens} out\n`,
+    );
   if (!report) process.stdout.write(`Event log: ${result.logFile}\n`);
   if (result.text) process.stdout.write(`\n${result.text}\n`);
   const agentsDone = !report || succeeded(report, result.merge);
@@ -330,9 +365,37 @@ function positive(flag: string, value: string): number {
   return number;
 }
 
-function printEvent(thread: string, event: AgentEvent | MemoryEvent | PipelineEvent): void {
+function printEvent(
+  thread: string,
+  event: AgentEvent | MemoryEvent | PipelineEvent | Measured,
+): void {
+  if (event.type === "measured") {
+    printMeasured(event);
+    return;
+  }
   const line = describe(event);
   if (line) process.stdout.write(`[${thread}] ${line}\n`);
+}
+
+function printMeasured({ when, coverage, mutants, unsafe }: Measured): void {
+  const lines = [
+    "",
+    `${when === "before" ? "As it is now" : "With the new work"}: ${score(mutants)}`,
+  ];
+  if (mutants.total > mutants.tested) {
+    lines.push(`Tried ${mutants.tested} of ${mutants.total} possible changes, to save time.`);
+  }
+  const missed = Map.groupBy(mutants.survivors, ({ file }) => file);
+  for (const { file, lines: all, covered } of coverage) {
+    const count = missed.get(file)?.length ?? 0;
+    lines.push(
+      `  ${file}: tests run ${covered} of ${number(all, "line")}, ${number(count, "change")} missed`,
+    );
+  }
+  for (const { file, line, severity, problem, rule } of unsafe.filter(isSerious)) {
+    lines.push(`  [${severity}] ${file}:${line}: ${firstLine(problem)} (${rule})`);
+  }
+  process.stdout.write(`${lines.join("\n")}\n`);
 }
 
 function describe(event: AgentEvent | MemoryEvent | PipelineEvent): string {
@@ -351,6 +414,8 @@ function describe(event: AgentEvent | MemoryEvent | PipelineEvent): string {
       return firstLine(`to ${event.to}: ${event.message.summary}`);
     case "check":
       return `${event.command}: ${event.ok ? "passed" : "failed"} in ${(event.durationMs / 1000).toFixed(1)}s`;
+    case "proof":
+      return firstLine(event.text);
     case "review":
       return `reviewed by ${event.reviewer}: ${describeFindings(event.findings)}`;
     case "conflict":

@@ -76,7 +76,7 @@ export class MemoryServer {
   private createMcp(thread: string, res: ServerResponse): McpServer {
     const { store, runId, threads, onEvent } = this.options;
     const teammates = threads.filter((id) => id !== thread);
-    const mcp = new McpServer({ name: "dichestra", version: "0.8.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.9.0" });
 
     mcp.registerTool(
       "board_read",

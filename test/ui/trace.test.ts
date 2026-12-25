@@ -109,3 +109,12 @@ it("writes durations the way people say them", () => {
     ...["40 ms", "2.3 s", "1 min 0 s", "2 min 5 s", "2 h 5 min"],
   ]);
 });
+
+it("shows how long an audit measured", () => {
+  const audit = log(
+    [0, "coordinator", "goal", { goal: "Audit it", audit: true }],
+    [9, "coordinator", "measured", { when: "before", durationMs: 8000 }],
+    [9, "coordinator", "finished", { status: "done" }],
+  );
+  expect(outline(buildTrace(audit).spans).join("\n")).toContain("Measured the tests 1-9");
+});

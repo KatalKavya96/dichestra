@@ -79,12 +79,16 @@ export class Team {
 
   /** Throws with the reason if the team cannot work as it is. */
   members(): Members {
+    return { model: this.model(this.current.planner), ...this.workers() };
+  }
+
+  /** Everyone but the planner, for work that needs no plan by a model. */
+  workers(): Omit<Members, "model"> {
     const problem = this.reviewProblem(this.current);
     if (problem) throw new Error(problem);
-    const { planner, agents } = this.current;
+    const { agents } = this.current;
     const working = Object.keys(agents).filter((id) => agents[id]?.on);
     return {
-      model: this.model(planner),
       agents: Object.fromEntries(working.map((id) => [id, this.agent(id)])),
       reviewer: this.reviewer(),
     };

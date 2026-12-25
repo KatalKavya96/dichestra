@@ -596,6 +596,62 @@ summary {
   overflow-wrap: anywhere;
 }
 
+/* Audit */
+
+.audit {
+  display: grid;
+  gap: 20px;
+  align-content: start;
+  height: 100%;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.audit > * {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.audit > section > :is(table, details, ul) {
+  width: 100%;
+}
+
+.audit > form {
+  max-width: 36rem;
+}
+
+.audit label {
+  width: 100%;
+  max-width: 28rem;
+  font-weight: 600;
+}
+
+.audit input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+
+.missed-change {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.missed-change pre {
+  margin: 4px 0 0;
+  overflow-x: auto;
+  font: 0.83rem / 1.5 var(--mono);
+}
+
 /* Other panels */
 
 .approvals,

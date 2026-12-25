@@ -13,6 +13,7 @@ export type Layout = keyof typeof LAYOUTS;
 export const FIXED_PANELS = {
   chat: "Chat",
   board: "Tasks",
+  audit: "Audit",
   approvals: "Needs you",
   meter: "Usage",
   models: "Models",

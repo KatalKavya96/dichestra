@@ -68,9 +68,12 @@ export function PlanCard({ run, number }: { run: Run; number: number }) {
           >
             Start {plan.tasks.length === 1 ? "the agent" : `${plan.tasks.length} tasks`}
           </button>
-          <button type="button" disabled={busy} onClick={() => setChanging(true)}>
-            Ask for changes
-          </button>
+          {/* The tasks of an audit come from measurements. No model could change them. */}
+          {!run.audit && (
+            <button type="button" disabled={busy} onClick={() => setChanging(true)}>
+              Ask for changes
+            </button>
+          )}
           <button type="button" disabled={busy} onClick={() => decide({ type: "cancel" })}>
             Cancel
           </button>

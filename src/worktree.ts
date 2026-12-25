@@ -53,6 +53,21 @@ export async function excludeStateDir(repo: string): Promise<void> {
   await appendFile(file, `${current === "" || current.endsWith("\n") ? "" : "\n"}${entry}\n`);
 }
 
+const lastChange = new Map<string, Promise<unknown>>();
+
+/**
+ * Adds or removes a worktree, one at a time in each repository. Git deletes its folder for
+ * worktrees along with the last one, which fails if another is being added at that moment.
+ */
+function changeWorktrees(repo: string, args: string[]): Promise<string> {
+  const change = (lastChange.get(repo) ?? Promise.resolve()).then(() => git(repo, args));
+  lastChange.set(
+    repo,
+    change.catch(() => {}),
+  );
+  return change;
+}
+
 export async function addWorktree(
   repo: string,
   runId: string,
@@ -64,12 +79,19 @@ export async function addWorktree(
     branch: `dx/${runId}/${threadId}`,
     baseCommit,
   };
-  await git(repo, ["worktree", "add", "-b", worktree.branch, worktree.path, baseCommit]);
+  await changeWorktrees(repo, [
+    "worktree",
+    "add",
+    "-b",
+    worktree.branch,
+    worktree.path,
+    baseCommit,
+  ]);
   return worktree;
 }
 
 export async function removeWorktree(repo: string, worktree: Worktree): Promise<void> {
-  await git(repo, ["worktree", "remove", "--force", worktree.path]);
+  await changeWorktrees(repo, ["worktree", "remove", "--force", worktree.path]);
   await git(repo, ["branch", "-D", worktree.branch]);
 }
 
@@ -127,7 +149,7 @@ const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
 /** Creates a checkout that is on no branch, for looking at commits. */
 export async function addCheckout(repo: string, dir: string, commit: string): Promise<void> {
-  await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", dir, commit]);
+  await changeWorktrees(repo, [...NO_HOOKS, "worktree", "add", "--detach", dir, commit]);
 }
 
 /** Shows another commit in a checkout. Ignored files stay, so dependencies are kept. */
@@ -137,7 +159,7 @@ export async function showCommit(checkout: string, commit: string): Promise<void
 }
 
 export async function removeCheckout(repo: string, dir: string): Promise<void> {
-  await git(repo, ["worktree", "remove", "--force", dir]);
+  await changeWorktrees(repo, ["worktree", "remove", "--force", dir]);
 }
 
 export interface MergeResult {

@@ -27,6 +27,8 @@ const MAX_FIXES = 2;
 
 export type PipelineEvent =
   | { type: "check"; ok: boolean; command: string; output: string; durationMs: number }
+  /** What showed that the work does what it is for. */
+  | { type: "proof"; ok: boolean; text: string; durationMs: number }
   | { type: "review"; reviewer: string; findings: Finding[] }
   | { type: "conflict"; files: string[] }
   | { type: "work_started"; kind: ExtraWork["kind"]; agent: string; prompt: string }
@@ -74,6 +76,8 @@ export interface PipelineOptions {
   reviewer?: Reviewer | undefined;
   limits: AgentLimits;
   signal?: AbortSignal | undefined;
+  /** Asked once the check has passed. Work that cannot be proven goes back, like a failed check. */
+  prove?: (thread: string, commit: string) => Promise<{ ok: boolean; text: string }>;
   onEvent?: ((thread: string, event: AgentEvent | PipelineEvent) => void) | undefined;
 }
 
@@ -289,9 +293,14 @@ export class Pipeline {
         let feedback: string;
         let problem: string;
         const check = await this.check(id, checkout, commit);
-        if (check && !check.ok) {
+        const passed = !check || check.ok;
+        const proof = passed && change.kind === "fix" ? await this.prove(id, commit) : undefined;
+        if (!passed) {
           problem = `\`${check.command}\` fails`;
           feedback = `The check fails.\n\n${section("output", `$ ${check.command}\n${check.output}`)}`;
+        } else if (proof && !proof.ok) {
+          problem = proof.text;
+          feedback = proof.text;
         } else {
           if (needsReview) {
             findings = await this.review(change, commit, previous);
@@ -308,7 +317,8 @@ export class Pipeline {
         if (change.kind === "adapt") await showCommit(workspace, commit);
         const reply = await this.work(change, fixPrompt(change, feedback));
         const next = await snapshot(workspace, base, message);
-        if (check && !check.ok && (await sameFiles(workspace, commit, next))) {
+        const stuck = !passed || proof?.ok === false;
+        if (stuck && (await sameFiles(workspace, commit, next))) {
           throw new Rejected(`${problem}, and the agent changed nothing: ${reply}`, findings);
         }
         previous = findings.length > 0 ? { findings, reply } : undefined;
@@ -328,6 +338,14 @@ export class Pipeline {
     const result = await runCheck(this.config, checkout, this.options.signal);
     this.emit(id, { type: "check", ...result });
     return result;
+  }
+
+  private async prove(id: string, commit: string) {
+    if (!this.options.prove) return undefined;
+    const startedAt = Date.now();
+    const proof = await this.options.prove(id, commit);
+    this.emit(id, { type: "proof", ...proof, durationMs: Date.now() - startedAt });
+    return proof;
   }
 
   private async review(
@@ -412,16 +430,8 @@ export class Pipeline {
       .map((name) => name.slice(commit.length + 1));
   }
 
-  private async withCheckout<T>(name: string, action: (dir: string) => Promise<T>): Promise<T> {
-    const { repo, session, baseCommit } = this.options;
-    const dir = path.join(repo, STATE_DIR, "wt", session.runId, name);
-    await addCheckout(repo, dir, baseCommit);
-    try {
-      return await action(dir);
-    } finally {
-      // A leftover directory is a nuisance, not a reason to throw away the result.
-      await removeCheckout(repo, dir).catch(() => {});
-    }
+  private withCheckout<T>(name: string, action: (dir: string) => Promise<T>): Promise<T> {
+    return withCheckout(this.options, name, action);
   }
 
   private agentOptions(label: string): RunAgentOptions {
@@ -439,6 +449,22 @@ export class Pipeline {
     const log: EventLog = this.options.session.log;
     log.append(thread, event.type, event);
     this.options.onEvent?.(thread, event);
+  }
+}
+
+/** A checkout of its own for as long as the action takes. */
+export async function withCheckout<T>(
+  { repo, session, baseCommit }: Pick<PipelineOptions, "repo" | "session" | "baseCommit">,
+  name: string,
+  action: (dir: string) => Promise<T>,
+): Promise<T> {
+  const dir = path.join(repo, STATE_DIR, "wt", session.runId, name);
+  await addCheckout(repo, dir, baseCommit);
+  try {
+    return await action(dir);
+  } finally {
+    // A leftover directory is a nuisance, not a reason to throw away the result.
+    await removeCheckout(repo, dir).catch(() => {});
   }
 }
 
