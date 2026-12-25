@@ -45,8 +45,9 @@ export function ModelsPanel() {
   const assign: Assign = async (role, change) => {
     if (busy) return;
     const [name] = Object.values(change).filter((value) => typeof value === "string");
-    const isTested = !("agent" in change) && name?.includes("/");
-    const text = isTested ? `Testing ${name} with a tiny task…` : "Saving…";
+    const isTested = "planner" in change || "backup" in change || name?.includes("/");
+    const label = team.agents.find(({ id }) => id === name)?.label ?? name;
+    const text = name && isTested ? `Testing ${label} with a tiny task…` : "Saving…";
     setNote({ role, text, bad: false });
     try {
       useStore.setState({ team: await api.changeTeam(change) });
@@ -81,12 +82,20 @@ export function ModelsPanel() {
       <div className="models">
         {/* These stay in view, so that a model far down the list can still be dragged here. */}
         <section aria-label="Roles" className="roles">
-          <Role id={PLANS} accept="model" hint="Reads the code and splits up the work">
-            <ModelName name={team.planner} />
+          <Role id={PLANS} accept={["model", "agent"]} hint="Reads the code and splits up the work">
+            <ModelName name={team.planner} agents={team.agents} />
             {noteFor(PLANS)}
           </Role>
-          <Role id={BACKUP} accept="model" hint="Steps in if the model that plans fails">
-            {team.backup ? <ModelName name={team.backup} /> : <p className="member">Nobody</p>}
+          <Role
+            id={BACKUP}
+            accept={["model", "agent"]}
+            hint="Steps in if the model that plans fails"
+          >
+            {team.backup ? (
+              <ModelName name={team.backup} agents={team.agents} />
+            ) : (
+              <p className="member">Nobody</p>
+            )}
             {team.backup && (
               <button
                 type="button"
@@ -121,7 +130,7 @@ export function ModelsPanel() {
             <h2>Builds</h2>
             <p className="quiet">Changes the code, each in a copy of its own</p>
             {team.agents.map((agent) => (
-              <AgentRow key={agent.id} agent={agent} assign={assign} />
+              <AgentRow key={agent.id} agent={agent} assign={assign} busy={busy} />
             ))}
             {noteFor("Builds")}
           </div>
@@ -162,18 +171,20 @@ function Role(props: { id: string; accept: string | string[]; hint: string; chil
   );
 }
 
-function ModelName({ name }: { name: string }) {
-  const slash = name.indexOf("/");
+function ModelName({ name, agents }: { name: string; agents: TeamView["agents"] }) {
+  const [source = "", ...rest] = name.split("/");
+  const model = rest.join("/");
+  const agent = agents.find(({ id }) => id === source);
   return (
     <p className="member">
-      <strong>{name.slice(slash + 1)}</strong>
-      <small>{name.slice(0, slash)}</small>
+      <strong>{model || agent?.label}</strong>
+      <small>{agent ? `With your sign-in${model ? ` in ${agent.label}` : ""}` : source}</small>
     </p>
   );
 }
 
 function Reviewer({ team: { reviewer, agents } }: { team: TeamView }) {
-  if (reviewer.includes("/")) return <ModelName name={reviewer} />;
+  if (reviewer.includes("/")) return <ModelName name={reviewer} agents={agents} />;
   const agent = agents.find(({ id }) => id === reviewer);
   return (
     <p className="member">
@@ -247,7 +258,8 @@ function BudgetField({ budgetUsd, assign }: { budgetUsd: number | undefined; ass
   );
 }
 
-function AgentRow({ agent, assign }: { agent: TeamView["agents"][number]; assign: Assign }) {
+function AgentRow(props: { agent: TeamView["agents"][number]; assign: Assign; busy: boolean }) {
+  const { agent, assign, busy } = props;
   const { id, label, on, model, easyModel } = agent;
   return (
     <div className="agent-row">
@@ -277,14 +289,35 @@ function AgentRow({ agent, assign }: { agent: TeamView["agents"][number]; assign
         value={easyModel}
         save={(text) => assign("Builds", { agent: id, easyModel: text || null })}
       />
-      <button
-        type="button"
-        className="link small"
-        onClick={() => assign(REVIEWS, { reviewer: id })}
-        aria-label={`Let it review: ${label}`}
-      >
-        Let it review
-      </button>
+      <div className="actions">
+        <button
+          type="button"
+          className="link small"
+          disabled={busy}
+          onClick={() => assign(PLANS, { planner: id })}
+          aria-label={`Let it plan: ${label}`}
+        >
+          Let it plan
+        </button>
+        <button
+          type="button"
+          className="link small"
+          disabled={busy}
+          onClick={() => assign(BACKUP, { backup: id })}
+          aria-label={`Let it take over: ${label}`}
+        >
+          Let it take over
+        </button>
+        <button
+          type="button"
+          className="link small"
+          disabled={busy}
+          onClick={() => assign(REVIEWS, { reviewer: id })}
+          aria-label={`Let it review: ${label}`}
+        >
+          Let it review
+        </button>
+      </div>
     </div>
   );
 }

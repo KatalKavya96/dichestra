@@ -3,7 +3,8 @@ import path from "node:path";
 import { z } from "zod";
 import type { Agent, AgentAdapter } from "../agents/types.js";
 import { type BudgetOptions, pricedAs } from "../budget/spending.js";
-import { DEFAULT_PLANNER, splitName } from "../models/providers.js";
+import { DEFAULT_PLANNER } from "../models/providers.js";
+import { signedInModel } from "../models/signed-in.js";
 import type { ModelAdapter } from "../models/types.js";
 import type { Reviewer } from "../pipeline/review.js";
 import { STATE_DIR } from "../worktree.js";
@@ -18,9 +19,13 @@ const line = z.string().trim().min(1).max(200);
 const agentModel = line.regex(/^[^-]/, "This is not the name of a model");
 
 export const lineupSchema = z.strictObject({
-  /** The model that plans, as <provider>/<model>. */
+  /**
+   * The model that plans, as <provider>/<model>. With the id of an agent in place of the
+   * provider, it is reached through that agent's program and sign-in. The id alone means the
+   * model that the agent builds with.
+   */
   planner: line,
-  /** A model, the id of an agent, or EACH_OTHER. */
+  /** A model as above, the id of an agent, or EACH_OTHER. */
   reviewer: line,
   /** The model that takes over if the planner fails. */
   backup: line.optional(),
@@ -90,7 +95,12 @@ export class Team {
 
   static async open(repo: string, options: TeamOptions): Promise<Team> {
     const file = path.join(repo, STATE_DIR, "team.json");
-    const saved = await load(file, Object.keys(options.adapters));
+    // Whoever has no key can still plan, because the agents need a sign-in anyway.
+    const planner =
+      options.providers.hasKey("anthropic") || !options.adapters.claude
+        ? DEFAULT_PLANNER
+        : options.adapters.claude.id;
+    const saved = await load(file, Object.keys(options.adapters), planner);
     const current = (options.overrides ?? []).reduce(changed, saved);
     return new Team(file, options, saved, current);
   }
@@ -146,6 +156,18 @@ export class Team {
   }
 
   readonly priceOf = (name: string) => this.options.providers.price(name);
+
+  /** Throws if there is no way to tell what this model costs. */
+  needPrice(name: string): void {
+    const agent = this.signedIn(name);
+    if (agent) this.needAgentPrice(agent);
+    else if (!this.priceOf(name)) {
+      const { pricesFile } = this.options.providers;
+      throw new Error(
+        `A budget needs the price of ${name}, which is not known. Add it to ${pricesFile}, such as {"${name}": {"input": 1, "output": 5}} in dollars for a million tokens, or remove the budget`,
+      );
+    }
+  }
 
   /** The limit for one goal, if there is one. */
   budget(): BudgetOptions | undefined {
@@ -219,36 +241,46 @@ export class Team {
   }
 
   model(name: string): ModelAdapter {
-    return this.options.createModel?.(name) ?? this.options.providers.adapter(name);
+    const own = this.options.createModel?.(name);
+    if (own) return own;
+    const agent = this.signedIn(name);
+    return agent ? signedInModel(name, agent) : this.options.providers.adapter(name);
+  }
+
+  /** The agent behind a name such as "claude" or "claude/opus", if it is not a provider's. */
+  private signedIn(name: string): Agent | undefined {
+    const [id = "", ...rest] = name.split("/");
+    if (!Object.hasOwn(this.options.adapters, id)) return undefined;
+    const { adapter, model } = this.agent(id);
+    const chosen = rest.join("/");
+    return { adapter, model: chosen ? agentModel.parse(chosen) : model };
   }
 
   /** What cannot be counted cannot be limited, so a budget without prices would be a lie. */
   private needPrices(names: string[]): void {
-    const { providers } = this.options;
     if (!this.current.budgetUsd) return;
-    const unknown = names.find((name) => !providers.price(name));
-    if (!unknown) return;
-    throw new Error(
-      `A budget needs the price of ${unknown}, which is not known. Add it to ${providers.pricesFile}, such as {"${unknown}": {"input": 1, "output": 5}} in dollars for a million tokens, or remove the budget`,
-    );
+    for (const name of names) this.needPrice(name);
   }
 
   private needAgentPrices(ids: string[]): void {
     if (!this.current.budgetUsd) return;
     for (const id of new Set(ids)) {
-      const agent = this.agent(id);
-      const { label, capabilities } = agent.adapter;
-      if (capabilities.reportsCost) continue;
-      const names = [agent.model, agent.easyModel ?? agent.model].map((model) =>
-        pricedAs({ ...agent, model }),
-      );
-      if (names.includes(undefined)) {
-        throw new Error(
-          `${label} does not say what it costs. Choose a model for it, so that the budget can use its price`,
-        );
-      }
-      this.needPrices(names as string[]);
+      const { adapter, model, easyModel } = this.agent(id);
+      this.needAgentPrice({ adapter, model });
+      this.needAgentPrice({ adapter, model: easyModel ?? model });
     }
+  }
+
+  private needAgentPrice(agent: Agent): void {
+    const { label, capabilities } = agent.adapter;
+    if (capabilities.reportsCost) return;
+    const name = pricedAs(agent);
+    if (!name) {
+      throw new Error(
+        `${label} does not say what it costs. Choose a model for it, so that the budget can use its price`,
+      );
+    }
+    this.needPrice(name);
   }
 
   /** Found now, and not after the agents have worked for half an hour. */
@@ -275,13 +307,11 @@ function modelIn(change: TeamChange, agents: Record<string, unknown>): string | 
 
 function changed(lineup: Lineup, change: TeamChange): Lineup {
   if ("planner" in change) {
-    splitName(change.planner);
     return { ...lineup, planner: change.planner };
   }
   if ("reviewer" in change) return { ...lineup, reviewer: change.reviewer };
   if ("backup" in change) {
     const { backup: _, ...rest } = lineup;
-    if (change.backup) splitName(change.backup);
     return change.backup ? { ...rest, backup: change.backup } : rest;
   }
   if ("budgetUsd" in change) {
@@ -301,11 +331,11 @@ function defined<T extends object>(values: T) {
   ) as { [Key in keyof T]?: NonNullable<T[Key]> };
 }
 
-async function load(file: string, ids: string[]): Promise<Lineup> {
+async function load(file: string, ids: string[], planner: string): Promise<Lineup> {
   const text = await readFile(file, "utf8").catch(() => undefined);
   const everyone = Object.fromEntries(ids.map((id) => [id, { on: true }]));
   if (text === undefined) {
-    return { planner: DEFAULT_PLANNER, reviewer: EACH_OTHER, agents: everyone };
+    return { planner, reviewer: EACH_OTHER, agents: everyone };
   }
   try {
     const lineup = lineupSchema.parse(JSON.parse(text));

@@ -3,6 +3,8 @@
 // The pipeline calls it again with other prompts, for which the script has parts of its own:
 // { review?, rereview?, fix?, adapt? }, each a script. By default a review approves.
 // When both agents get one prompt, { claude?, codex? } say what only one of them does.
+// { pid?, prompt?, argsIn?, answers?: path } save its id, what it was asked, its arguments and
+// what the tools said, for a run whose directory is gone afterwards.
 // { git?: [args] } saves what git prints.
 // { mcp?: [[tool, args]], write?: {path: text}, commit?: true, emit?: [events], env?: true, args?: true, stderr?, child?: true, hang?: true, exit?: n }
 import { execFileSync, spawn } from "node:child_process";
@@ -17,7 +19,7 @@ if (process.argv[2] === "app-server") await serveApp();
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 // The script is one line of the prompt. A briefing may surround it.
-const whole = JSON.parse(input.split("\n").findLast((line) => line.startsWith("{")));
+const whole = JSON.parse(input.split("\n").findLast((line) => /^{(?!"role")/.test(line)));
 const role = findRole();
 const vendor = process.argv.includes("exec") ? "codex" : "claude";
 const script = role
@@ -25,6 +27,9 @@ const script = role
   : { ...whole, ...(whole[vendor] ?? {}) };
 if (role?.includes("review")) script.mcp ??= [["submit_review", { findings: [] }]];
 
+if (script.pid) writeFileSync(script.pid, String(process.pid));
+if (script.prompt) writeFileSync(script.prompt, input);
+if (script.argsIn) writeFileSync(script.argsIn, JSON.stringify(process.argv.slice(2)));
 if (script.mcp) await callTools(script.mcp);
 
 for (const [file, text] of Object.entries(script.write ?? {})) writeFileSync(file, text);
@@ -105,5 +110,5 @@ async function callTools(calls) {
     answers.push(text.startsWith("{") ? JSON.parse(text) : text);
   }
   await client.close();
-  writeFileSync("answers.json", JSON.stringify(answers));
+  writeFileSync(script.answers ?? "answers.json", JSON.stringify(answers));
 }

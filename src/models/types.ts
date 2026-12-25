@@ -1,4 +1,5 @@
 import type { Usage } from "../agents/types.js";
+import type { Spending } from "../budget/spending.js";
 
 export type Block =
   | { type: "text"; text: string }
@@ -26,6 +27,7 @@ export interface ModelRequest {
   system: string;
   messages: Message[];
   tools: ToolSpec[];
+  /** Also ends what an adapter keeps open between the calls of one conversation. */
   signal?: AbortSignal | undefined;
   /** Without it, the adapter decides. */
   maxOutputTokens?: number;
@@ -41,6 +43,10 @@ export interface ModelResponse {
 /** A model API. It has no memory: every call sends the whole conversation. */
 export interface ModelAdapter {
   id: string;
+  /** It cannot ask for several things at once, so it needs more steps for the same work. */
+  oneCallAtATime?: boolean;
+  /** The same model with a budget, if it has to keep to one in a way of its own. */
+  within?(spending: Spending): ModelAdapter;
   complete(request: ModelRequest): Promise<ModelResponse>;
 }
 

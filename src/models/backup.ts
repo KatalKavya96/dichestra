@@ -30,6 +30,9 @@ export function withBackup(
     get id() {
       return current.id;
     },
+    get oneCallAtATime() {
+      return current.oneCallAtATime ?? false;
+    },
     async complete(request) {
       if (current === first) {
         try {

@@ -78,7 +78,12 @@ export class Budget {
 
   /** For one more agent. Half of what is left, so that others still get something. */
   half(): Hold {
-    const usd = this.available / 2;
+    return this.part(1 / 2);
+  }
+
+  /** A part of what is left, if that is enough to get something done. */
+  part(share: number): Hold {
+    const usd = this.available * share;
     if (usd < LEAST_FOR_AGENT) throw new BudgetSpent(this.state);
     return this.hold(usd);
   }

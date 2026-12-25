@@ -27,6 +27,9 @@ export function toolEvents(tell: (event: AgentEvent) => void) {
   };
 }
 
+/** Reading ten files is one step for a model that asks for all of them at once. */
+const MORE_STEPS = 5;
+
 /** A failure the model should hear about and can recover from. Anything else ends the loop. */
 export class ToolError extends Error {}
 
@@ -52,6 +55,17 @@ export interface LoopOptions {
  * prompt cache, and some models reject a history that has been edited.
  */
 export async function runLoop(options: LoopOptions): Promise<string> {
+  // Some models are a program that stays open. This makes sure that it does not outlive us.
+  const done = new AbortController();
+  const signals = options.signal ? [options.signal, done.signal] : [done.signal];
+  try {
+    return await converse({ ...options, signal: AbortSignal.any(signals) });
+  } finally {
+    done.abort();
+  }
+}
+
+async function converse(options: LoopOptions): Promise<string> {
   const { model, system, prompt, tools, maxSteps, signal } = options;
   const messages: Message[] = [{ role: "user", blocks: [{ type: "text", text: prompt }] }];
   const specs = tools.map(({ name, description, input }) => ({
@@ -60,7 +74,7 @@ export async function runLoop(options: LoopOptions): Promise<string> {
     inputSchema: z.toJSONSchema(input, { io: "input" }) as Record<string, unknown>,
   }));
 
-  for (let step = 0; step < maxSteps; step++) {
+  for (let step = 0; step < maxSteps * (model.oneCallAtATime ? MORE_STEPS : 1); step++) {
     const startedAt = Date.now();
     const response = await model.complete({ system, messages, tools: specs, signal });
     options.onResponse?.(response, Date.now() - startedAt);

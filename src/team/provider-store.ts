@@ -7,6 +7,7 @@ import {
   adapterFor,
   BUILT_IN,
   isBuiltIn,
+  keyOf,
   missingKey,
   modelsOf,
   type Provider,
@@ -21,6 +22,9 @@ const VENDOR_VARIABLE = /^(DICHESTRA_)?(ANTHROPIC|CLAUDE|OPENAI|CODEX)_/;
 const isVendorKey = (name: string) =>
   VENDOR_VARIABLE.test(name) ||
   BUILT_IN.some(({ keyVariable }) => name.replace(/^DICHESTRA_/, "") === keyVariable);
+
+/** In the name of a model, these mean the sign-in of that agent. */
+const AGENTS = ["claude", "codex"];
 
 const LOCAL = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 
@@ -112,6 +116,10 @@ export class ProviderStore {
     throw new Error(`Unknown provider "${id}". Known providers: ${known}`);
   }
 
+  hasKey(id: string): boolean {
+    return Boolean(keyOf(this.get(id), this.env));
+  }
+
   adapter(name: string): ModelAdapter {
     const { provider, model } = splitName(name);
     return adapterFor(this.get(provider), model, this.env);
@@ -150,6 +158,9 @@ export class ProviderStore {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
     if (!id) throw new Error("The name needs at least one letter from a to z, or a digit");
+    if (AGENTS.includes(id)) {
+      throw new Error(`"${id}" means the agent of that name. Choose another name`);
+    }
     const provider: Provider = { id, ...values };
     if (!untested) await this.models(provider);
     if (this.all.some((other) => other.id === id)) {

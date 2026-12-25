@@ -142,9 +142,7 @@ export async function evaluate(options: EvalOptions): Promise<EvalResult> {
       );
     }
     const priceOf = team.priceOf;
-    if (evals.judge && !priceOf(evals.judge)) {
-      throw new Error(`The price of the judge ${evals.judge} is not known`);
-    }
+    if (evals.judge) team.needPrice(evals.judge);
     const players = names.map((id) =>
       playerFor(id, lineups[id] as EvalLineup, team, { usd: perCell, limits, signal }),
     );
@@ -196,7 +194,8 @@ export async function evaluate(options: EvalOptions): Promise<EvalResult> {
     });
 
     if (judgeModel) {
-      const vendor = judgeModel.id.split("/")[0];
+      const [source = ""] = judgeModel.id.split("/");
+      const vendor = VENDORS[source] ?? source;
       const kin = players.filter(({ lineup }) =>
         Object.keys(lineup.agents).some((agent) => VENDORS[agent] === vendor),
       );

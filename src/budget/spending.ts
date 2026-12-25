@@ -73,6 +73,7 @@ export async function runAgentWithin(
 /** The same model, but each call first sets aside the most that it can cost. */
 export function modelWithin(model: ModelAdapter, spending: Spending | undefined): ModelAdapter {
   if (!spending) return model;
+  if (model.within) return model.within(spending);
   const { budget, priceOf } = spending;
   return {
     id: model.id,
