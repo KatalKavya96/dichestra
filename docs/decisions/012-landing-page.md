@@ -34,6 +34,18 @@ The 3D library is most of the code, so it loads after the text. Until then, and 
 a picture of the block is shown. All text is in the HTML. If someone prefers less motion, each step is a
 still picture. The page draws only when something changes, so it costs no battery while it is being read.
 
+## Speed comes from not doing things
+
+Measured on a slowed-down processor and network, and without a graphics chip, which makes waste easy to see:
+
+- Shadows are drawn again only when a ball or a pin has moved, because the light and the block never do.
+- Nothing is drawn that nobody sees: no floor under the block, no walls around flat labels.
+- Styles are written only when their value changes, and only on the element that needs them.
+- If frames take too long, the block is drawn with fewer pixels while it moves, and sharply again once it
+  rests. Fast machines never notice this.
+- Shaders are compiled while the picture of the block is still shown, and the 3D code is fetched while the
+  page is still being read.
+
 ## It does not claim what nobody measured
 
 There are no speeds, savings or users on the page, because there are none yet. Numbers come from the same

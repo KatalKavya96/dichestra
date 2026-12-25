@@ -239,8 +239,7 @@ nav {
   height: 48px;
   margin-bottom: -48px;
   padding: 0 max(5vw, 22px);
-  background: #161617eb;
-  backdrop-filter: saturate(180%) blur(20px);
+  background: #161617f5;
   color: var(--on-black);
   font-size: 0.82rem;
   letter-spacing: -0.008em;

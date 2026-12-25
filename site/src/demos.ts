@@ -1,7 +1,7 @@
-import evals from "../../docs/evals.png";
-import chat from "../../docs/interface.png";
-import models from "../../docs/models.png";
-import watch from "../../docs/watch.png";
+import evals from "../../docs/evals.png?w=1920&format=webp&quality=80";
+import chat from "../../docs/interface.png?w=1920&format=webp&quality=80";
+import models from "../../docs/models.png?w=1920&format=webp&quality=80";
+import watch from "../../docs/watch.png?w=1920&format=webp&quality=80";
 
 const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -43,7 +43,7 @@ function show(tab: HTMLButtonElement) {
     each.tabIndex = each === tab ? 0 : -1;
   }
   const picture = find<HTMLImageElement>("shot");
-  picture.src = image;
+  if (picture.getAttribute("src") !== image) picture.src = image;
   picture.alt = `Dichestra in the browser: ${tab.textContent}`;
   find("caption").textContent = text;
   find("screen").setAttribute("aria-labelledby", tab.id);

@@ -12,8 +12,8 @@ class Mesh {
   readonly #normals: number[] = [];
 
   triangle(corners: readonly (readonly number[])[], normals: readonly (readonly number[])[]) {
-    this.#positions.push(...corners.flat());
-    this.#normals.push(...normals.flat());
+    for (const [x = 0, y = 0, z = 0] of corners) this.#positions.push(x, y, z);
+    for (const [x = 0, y = 0, z = 0] of normals) this.#normals.push(x, y, z);
   }
 
   build(): BufferGeometry {
@@ -21,7 +21,10 @@ class Mesh {
     geometry.setAttribute("position", new Float32BufferAttribute(this.#positions, 3));
     geometry.setAttribute("normal", new Float32BufferAttribute(this.#normals, 3));
     // Seen from above, for the grain of the metal.
-    const grain = this.#positions.filter((_, i) => i % 3 !== 2).map((value) => value * GRAIN);
+    const grain: number[] = [];
+    for (let i = 0; i < this.#positions.length; i += 3) {
+      grain.push((this.#positions[i] ?? 0) * GRAIN, (this.#positions[i + 1] ?? 0) * GRAIN);
+    }
     geometry.setAttribute("uv", new Float32BufferAttribute(grain, 2));
     return geometry;
   }
@@ -103,15 +106,11 @@ function inside([x, y]: Point, ring: readonly Point[]): boolean {
 const CHAMFER = 0.035;
 const OUTER_CHAMFER = 0.07;
 export const CHANNEL_DEPTH = 0.55;
-/** The labels are only a scratch, or their floor would lie in the dark. */
-const LETTERING = {
-  engraved: { chamfer: 0.012, depth: 0.05 },
-  printed: { chamfer: 0.004, depth: 0.012 },
-};
-export const THICKNESS = 1.05;
+const ENGRAVING = { chamfer: 0.012, depth: 0.05 };
+const THICKNESS = 1.05;
 
 /** Turns the outlines into the block's surfaces, one geometry for each finish. */
-export function carve(block: Record<"metal" | keyof typeof LETTERING, Area[]>) {
+export function carve(block: Record<"metal" | "engraved" | "printed", Area[]>) {
   const top = new Mesh();
   const chamfers = new Mesh();
   const walls = new Mesh();
@@ -136,15 +135,21 @@ export function carve(block: Record<"metal" | keyof typeof LETTERING, Area[]>) {
     );
     const openings = holes.map((ring) => cut(ring, CHAMFER, CHANNEL_DEPTH, walls));
     const rings: Point[][] = [];
-    for (const kind of ["engraved", "printed"] as const) {
-      const { chamfer, depth } = LETTERING[kind];
-      for (const glyph of block[kind]) {
-        const first = glyph.outer[0] as Point;
-        if (!inside(first, outer) || holes.some((hole) => inside(first, hole))) continue;
-        rings.push(cut(glyph.outer, chamfer, depth, walls));
-        cap(kind === "printed" ? labels : letters, glyph.outer, glyph.holes, -depth);
-        for (const counter of glyph.holes) cap(top, cut(counter, chamfer, depth, walls), [], 0);
-      }
+    const belongs = (glyph: Area) => {
+      const first = glyph.outer[0] as Point;
+      return inside(first, outer) && !holes.some((hole) => inside(first, hole));
+    };
+    for (const glyph of block.engraved.filter(belongs)) {
+      const { chamfer, depth } = ENGRAVING;
+      rings.push(cut(glyph.outer, chamfer, depth, walls));
+      cap(letters, glyph.outer, glyph.holes, -depth);
+      for (const counter of glyph.holes) cap(top, cut(counter, chamfer, depth, walls), [], 0);
+    }
+    // The labels lie flat in the surface, which saves a third of all triangles.
+    for (const glyph of block.printed.filter(belongs)) {
+      rings.push(glyph.outer);
+      cap(labels, glyph.outer, glyph.holes, 0);
+      for (const counter of glyph.holes) cap(top, counter, [], 0);
     }
     cap(top, contour, [...openings, ...rings], 0);
   }

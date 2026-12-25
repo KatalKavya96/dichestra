@@ -56,10 +56,16 @@ class Lane {
   near([x, y]: Point): number {
     let best = 0;
     let least = Number.POSITIVE_INFINITY;
-    for (let distance = 0; distance <= this.length; distance += 0.02) {
-      const [px, py] = this.at(distance);
-      const gap = Math.hypot(px - x, py - y);
-      if (gap < least) [best, least] = [distance, gap];
+    for (let i = 1; i < this.#points.length; i++) {
+      const [ax, ay] = this.#points[i - 1] as Point;
+      const [bx, by] = this.#points[i] as Point;
+      const [dx, dy] = [bx - ax, by - ay];
+      const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1));
+      const gap = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+      if (gap < least) {
+        least = gap;
+        best = (this.#lengths[i - 1] as number) + t * Math.hypot(dx, dy);
+      }
     }
     return best;
   }

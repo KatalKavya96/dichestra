@@ -6,7 +6,6 @@ import {
   DoubleSide,
   Mesh,
   MeshBasicMaterial,
-  MeshPhysicalMaterial,
   MeshStandardMaterial,
   NeutralToneMapping,
   PCFShadowMap,
@@ -16,7 +15,6 @@ import {
   Quaternion,
   RepeatWrapping,
   Scene,
-  ShadowMaterial,
   SphereGeometry,
   SRGBColorSpace,
   Vector3,
@@ -24,7 +22,7 @@ import {
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import block from "./block.json";
-import { CHANNEL_DEPTH, carve, GRAIN, THICKNESS } from "./geometry";
+import { CHANNEL_DEPTH, carve, GRAIN } from "./geometry";
 import { type Agent, ballAt, between, clamp, type Keys, PINS, type PinName, pinAt } from "./motion";
 import { BALL, CHANNEL_WIDTH, type Point, SLAB } from "./track";
 
@@ -96,17 +94,17 @@ function studio(): Scene {
 /** Fine noise, as sandblasting leaves it before metal is colored. */
 function grain(): CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 512;
+  canvas.width = canvas.height = 256;
   const context = canvas.getContext("2d") as CanvasRenderingContext2D;
-  const image = context.createImageData(512, 512);
-  for (let i = 0; i < image.data.length; i += 4) {
-    image.data.fill(205 + Math.random() * 50, i, i + 3);
-    image.data[i + 3] = 255;
+  const image = context.createImageData(256, 256);
+  const pixels = new Uint32Array(image.data.buffer);
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = 0xff000000 + (205 + Math.floor(Math.random() * 50)) * 0x010101;
   }
   context.putImageData(image, 0, 0);
   const texture = new CanvasTexture(canvas);
   texture.wrapS = texture.wrapT = RepeatWrapping;
-  texture.anisotropy = 16;
+  texture.anisotropy = 4;
   return texture;
 }
 
@@ -138,9 +136,11 @@ export class BlockScene {
   readonly #renderer: WebGLRenderer;
   readonly #scene = new Scene();
   readonly #camera = new PerspectiveCamera(26, 1, 1, 300);
-  readonly #balls = {} as Record<Agent, Mesh>;
+  #balls = {} as Record<Agent, Mesh>;
   readonly #pins = {} as Record<PinName, Mesh>;
   #size: Point = [1, 1];
+  /** What the balls and pins were last placed for. */
+  #at = "";
 
   constructor(canvas: HTMLCanvasElement) {
     const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -149,15 +149,21 @@ export class BlockScene {
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
+    // The light never moves, so shadows are drawn again only when a ball or a pin has moved.
+    renderer.shadowMap.autoUpdate = false;
     const generator = new PMREMGenerator(renderer);
+    // Asking whether a shader is fine makes the page wait for it. The tests draw the block anyway.
+    renderer.debug.checkShaderErrors = false;
     this.#scene.environment = generator.fromScene(studio(), 0.015).texture;
     generator.dispose();
+  }
 
+  #build() {
     const noise = grain();
     const colored = (color: string, roughness: number, metalness = 0.88) =>
-      new MeshPhysicalMaterial({
+      new MeshStandardMaterial({
         ...{ color, roughness, metalness },
-        ...{ roughnessMap: noise, bumpMap: noise, bumpScale: 0.08 },
+        roughnessMap: noise,
         // The surfaces have no back, so light has to be stopped by the side that faces it.
         shadowSide: DoubleSide,
       });
@@ -165,16 +171,13 @@ export class BlockScene {
     const { top, chamfers, walls, letters, labels } = carve(
       block as unknown as Parameters<typeof carve>[0],
     );
-    this.#add(new Mesh(top, colored("#4a625a", 0.38)));
+    this.#add(new Mesh(top, colored("#4a625a", 0.38)), true);
     this.#add(new Mesh(chamfers, bare));
-    this.#add(new Mesh(walls, colored("#455c54", 0.42, 0.8)));
+    this.#add(new Mesh(walls, colored("#455c54", 0.42, 0.8)), true);
     this.#add(
       new Mesh(
         letters,
-        new MeshStandardMaterial({
-          ...{ color: "#cfe0d8", metalness: 1, roughness: 0.16 },
-          ...{ bumpMap: noise, bumpScale: 0.05 },
-        }),
+        new MeshStandardMaterial({ color: "#cfe0d8", metalness: 1, roughness: 0.16 }),
       ),
     );
     // Laser marks are matt and pale, so they can be read in any light.
@@ -194,18 +197,14 @@ export class BlockScene {
     floor.position.set((left + right) / 2, (front + back) / 2, -CHANNEL_DEPTH);
     this.#add(floor);
 
-    const ground = new Mesh(new PlaneGeometry(120, 120), new ShadowMaterial({ opacity: 0.42 }));
-    ground.position.z = -THICKNESS;
-    ground.receiveShadow = true;
-    this.#scene.add(ground);
-
-    const sphere = new SphereGeometry(BALL, 64, 48);
+    const sphere = new SphereGeometry(BALL, 48, 32);
     const ball = (map: CanvasTexture) =>
       this.#add(
         new Mesh(
           sphere,
           new MeshStandardMaterial({ map, metalness: 1, roughness: 0.15, envMapIntensity: 1.7 }),
         ),
+        true,
       );
     this.#balls = {
       claude: ball(lines("#d98a5c", "#6d3513")),
@@ -213,20 +212,20 @@ export class BlockScene {
     };
     const bar = new RoundedBoxGeometry(0.17, CHANNEL_WIDTH - 0.04, 1, 4, 0.05);
     for (const name of Object.keys(PINS) as PinName[])
-      this.#pins[name] = this.#add(new Mesh(bar, bare));
+      this.#pins[name] = this.#add(new Mesh(bar, bare), true);
 
     const sun = new DirectionalLight("#ffffff", 0.75);
     sun.position.set(-9, 13, 19);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1536, 1536);
     sun.shadow.radius = 5;
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.02;
     Object.assign(sun.shadow.camera, {
-      left: -15,
-      right: 15,
-      top: 13,
-      bottom: -13,
+      left: -13,
+      right: 13,
+      top: 10,
+      bottom: -10,
       near: 5,
       far: 50,
     });
@@ -234,41 +233,64 @@ export class BlockScene {
     this.#camera.up.set(0, 0, 1);
   }
 
-  #add(mesh: Mesh): Mesh {
-    mesh.castShadow = mesh.receiveShadow = true;
+  #add(mesh: Mesh, casts = false): Mesh {
+    mesh.castShadow = casts;
+    mesh.receiveShadow = true;
     this.#scene.add(mesh);
     return mesh;
   }
 
-  resize(width: number, height: number) {
+  /** Prepares everything the first picture needs, without blocking the page where the browser can. */
+  async ready(frame: Frame) {
+    // Lets the page react to its visitor between the two longest steps.
+    await new Promise((resolve) => setTimeout(resolve));
+    this.#build();
+    this.#place(frame);
+    await this.#renderer.compileAsync(this.#scene, this.#camera);
+  }
+
+  /** `sharpness` is how many pixels are drawn for each pixel of the layout. */
+  resize(width: number, height: number, sharpness: number) {
     this.#size = [width, height];
-    this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.#renderer.setPixelRatio(sharpness);
     this.#renderer.setSize(width, height, false);
     this.#camera.aspect = width / height;
   }
 
-  draw({ chapter, released, pointer }: Frame) {
-    for (const agent of ["claude", "codex"] as const) {
-      this.#roll(this.#balls[agent], ballAt(agent, chapter, released));
-    }
-    for (const [name, [x, y]] of Object.entries(PINS) as [PinName, Point][]) {
-      const down = pinAt(name, chapter, released);
-      this.#pins[name].position.set(x, y, -0.26 - 0.85 * down);
-    }
-    this.#aim(chapter, pointer);
+  draw(frame: Frame) {
+    this.#place(frame);
     this.#renderer.render(this.#scene, this.#camera);
   }
 
-  /** Moves a ball and turns it as far as rolling there would. */
-  #roll(ball: Mesh, [x, y]: Point) {
+  #place({ chapter, released, pointer }: Frame) {
+    const at = `${chapter} ${released}`;
+    if (at !== this.#at) {
+      this.#at = at;
+      let moved = false;
+      for (const agent of ["claude", "codex"] as const) {
+        moved = this.#roll(this.#balls[agent], ballAt(agent, chapter, released)) || moved;
+      }
+      for (const [name, [x, y]] of Object.entries(PINS) as [PinName, Point][]) {
+        const { position } = this.#pins[name];
+        const z = -0.26 - 0.85 * pinAt(name, chapter, released);
+        moved ||= z !== position.z;
+        position.set(x, y, z);
+      }
+      this.#renderer.shadowMap.needsUpdate ||= moved;
+    }
+    this.#aim(chapter, pointer);
+  }
+
+  /** Moves a ball and turns it as far as rolling there would. Says whether it moved. */
+  #roll(ball: Mesh, [x, y]: Point): boolean {
     const dx = x - ball.position.x;
     const dy = y - ball.position.y;
     const distance = Math.hypot(dx, dy);
-    if (distance > 0) {
-      const axis = new Vector3(-dy / distance, dx / distance, 0);
-      ball.quaternion.premultiply(new Quaternion().setFromAxisAngle(axis, distance / BALL));
-    }
+    if (distance === 0) return false;
+    const axis = new Vector3(-dy / distance, dx / distance, 0);
+    ball.quaternion.premultiply(new Quaternion().setFromAxisAngle(axis, distance / BALL));
     ball.position.set(x, y, BALL - CHANNEL_DEPTH);
+    return true;
   }
 
   #aim(chapter: number, [px, py]: Point) {

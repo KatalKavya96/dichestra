@@ -46,6 +46,7 @@
     "three": "0.186.0",
     "typescript": "7.1.2",
     "vite": "^8.4.6",
+    "vite-imagetools": "^12.0.2",
     "vitest": "5.1.2",
     "zustand": "^5.1.1"
   },

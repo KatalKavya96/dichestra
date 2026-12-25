@@ -42,7 +42,7 @@
       <div class="stage" id="top">
         <div class="backdrop" aria-hidden="true">
           <div class="view">
-            <img src="./src/poster.webp" alt="" width="1600" height="1000" />
+            <img src="./src/poster.webp" fetchpriority="high" alt="" width="1600" height="1000" />
             <canvas id="block"></canvas>
           </div>
         </div>
@@ -142,7 +142,8 @@
         <div class="wide">
           <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: On a phone it scrolls sideways, which the keyboard has to reach. -->
           <div class="screen" id="screen" role="tabpanel" tabindex="0" aria-labelledby="tab-chat">
-            <div class="window"><img id="shot" src="../docs/interface.png" alt="" /></div>
+            <div class="window"><img id="shot" loading="lazy" alt="" />
+              <noscript><img src="../docs/interface.png" loading="lazy" alt="Dichestra in the browser" /></noscript></div>
           </div>
           <div class="tabs" role="tablist" aria-label="Views of the interface">
             <button role="tab" type="button" id="tab-chat" aria-controls="screen">Chat</button>
