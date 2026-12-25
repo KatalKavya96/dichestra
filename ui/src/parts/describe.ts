@@ -9,6 +9,8 @@ export function describe(event: ThreadEvent): { label: string; text: string; ton
       return { label: event.name, text: event.detail, tone: "tool" };
     case "warning":
       return { label: "Warning", text: event.message, tone: "caution" };
+    case "switched":
+      return { label: `${event.to} takes over`, text: event.reason, tone: "caution" };
     case "task_updated":
       return {
         label: "Task board",

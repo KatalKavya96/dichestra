@@ -27,6 +27,8 @@ export interface ModelRequest {
   messages: Message[];
   tools: ToolSpec[];
   signal?: AbortSignal | undefined;
+  /** Without it, the adapter decides. */
+  maxOutputTokens?: number;
 }
 
 export interface ModelResponse {
@@ -48,6 +50,8 @@ export interface ListedModel {
   id: string;
   /** How much it can read at once, if the provider says so. */
   contextTokens?: number;
+  /** Dollars for a million tokens, if known. */
+  price?: { input: number; output: number };
 }
 
 export function textOf(message: Message): string {

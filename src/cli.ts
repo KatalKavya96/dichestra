@@ -8,6 +8,8 @@ import { codexAdapter } from "./agents/codex.js";
 import type { AgentEvent, AgentLimits, Usage } from "./agents/types.js";
 import { audit, type Measured } from "./audit/audit.js";
 import { isSerious, number, score } from "./audit/numbers.js";
+import { type BudgetState, dollars } from "./budget/budget.js";
+import { openBudget } from "./budget/spending.js";
 import { type CoordinateResult, coordinate, type PlanDecision } from "./coordinator/coordinate.js";
 import type { Plan } from "./coordinator/plan.js";
 import type { MemoryEvent } from "./memory/server.js";
@@ -58,8 +60,12 @@ Options:
   --base <ref>              commit the worktrees start from (default HEAD)
   --claude-model <name>     model for Claude Code
   --codex-model <name>      model for Codex
+  --claude-easy-model <name>, --codex-easy-model <name>
+                            cheaper model for the tasks that the coordinator calls easy
   --coordinator <name>      model that plans, as <provider>/<model>
                             (default anthropic/claude-opus-5-6)
+  --backup <name>           model that takes over if the coordinator's fails
+  --budget <dollars>        the most this may cost, at the vendors' list prices for their APIs
   --reviewer <name>         who reviews: claude, codex or a model as <provider>/<model>
                             (default: the agents review each other)
   --coordinator-url <url>   another address for that provider's API
@@ -95,7 +101,11 @@ async function main(): Promise<number> {
       base: { type: "string" },
       "claude-model": { type: "string" },
       "codex-model": { type: "string" },
+      "claude-easy-model": { type: "string" },
+      "codex-easy-model": { type: "string" },
       coordinator: { type: "string" },
+      backup: { type: "string" },
+      budget: { type: "string" },
       reviewer: { type: "string" },
       "coordinator-url": { type: "string" },
       yes: { type: "boolean", default: false },
@@ -143,10 +153,14 @@ async function main(): Promise<number> {
   );
   const overrides: TeamChange[] = [];
   if (coordinator) overrides.push({ planner: coordinator });
+  if (values.backup) overrides.push({ backup: values.backup });
+  if (values.budget) overrides.push({ budgetUsd: positive("--budget", values.budget) });
   if (reviewer) overrides.push({ reviewer });
   for (const agent of ["claude", "codex"] as const) {
     const model = values[`${agent}-model`];
     if (model) overrides.push({ agent, model });
+    const easyModel = values[`${agent}-easy-model`];
+    if (easyModel) overrides.push({ agent, easyModel });
   }
   const repo = await findRepoRoot(process.cwd());
   await excludeStateDir(repo);
@@ -239,13 +253,14 @@ async function main(): Promise<number> {
   const threads = (["claude", "codex"] as const).flatMap((id): ThreadSpec[] => {
     const { adapter, model } = team.agent(id);
     const prompt = tasks[id];
-    return prompt ? [{ id, adapter, prompt, ...(model ? { model } : {}) }] : [];
+    return prompt ? [{ id, adapter, prompt, model }] : [];
   });
   if (threads.length === 0) throw new Error("Give at least one task. See dichestra --help");
 
   const baseCommit = await resolveCommit(repo, values.base ?? "HEAD");
   const session = startRun(repo);
-  const shared = { limits, signal: controller.signal, onEvent: printEvent, session };
+  const spending = openBudget(team.budget(), session.log);
+  const shared = { limits, spending, signal: controller.signal, onEvent: printEvent, session };
   // Two answers to one task are alternatives. Merging both would make no sense.
   const pipeline =
     values.both === undefined && !values["no-merge"]
@@ -264,6 +279,7 @@ async function main(): Promise<number> {
   });
   const merge = await pipeline?.merge(threads, report);
   printReport(report);
+  if (spending) printBudget(spending.budget.state);
   if (merge) {
     printMerge(merge);
     await offerMerge(merge, report, controller);
@@ -334,7 +350,8 @@ async function ask(question: string, controller: AbortController): Promise<strin
 function printPlan(plan: Plan): void {
   const lines = ["", plan.summary];
   for (const task of plan.tasks) {
-    lines.push("", `${task.id} (${task.agent}): ${task.title}`);
+    const model = task.difficulty === "easy" ? ", cheaper model" : "";
+    lines.push("", `${task.id} (${task.agent}${model}): ${task.title}`);
     lines.push(...task.goal.split("\n").map((line) => `  ${line}`));
     lines.push(`  Owns:      ${task.owns.join(", ")}`, `  Done when: ${task.done_when}`);
   }
@@ -351,10 +368,15 @@ function printGoalResult(result: Omit<CoordinateResult, "usage"> & { usage?: Usa
     process.stdout.write(
       `\nCoordinator: ${usage.inputTokens} tokens in (${usage.cachedInputTokens} cached), ${usage.outputTokens} out\n`,
     );
+  if (result.budget) printBudget(result.budget);
   if (!report) process.stdout.write(`Event log: ${result.logFile}\n`);
   if (result.text) process.stdout.write(`\n${result.text}\n`);
   const agentsDone = !report || succeeded(report, result.merge);
   return agentsDone && !result.cancelled && !result.error ? 0 : 1;
+}
+
+function printBudget({ limit, spent }: BudgetState): void {
+  process.stdout.write(`\nBudget: ${dollars(spent)} of ${dollars(limit)} spent, by estimate\n`);
 }
 
 function positive(flag: string, value: string): number {
@@ -406,6 +428,8 @@ function describe(event: AgentEvent | MemoryEvent | PipelineEvent): string {
       return firstLine(`${event.name} ${event.detail}`);
     case "warning":
       return `warning: ${firstLine(event.message)}`;
+    case "switched":
+      return firstLine(`${event.to} takes over from ${event.from}: ${event.reason}`);
     case "task_updated":
       return `task ${event.task.id} is ${event.task.status}`;
     case "fact_added":

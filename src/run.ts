@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AgentOutcome, type RunAgentOptions, runAgent } from "./agents/process.js";
-import type { AgentAdapter, AgentEvent, AgentJob, AgentLimits } from "./agents/types.js";
+import { runWithHandoff } from "./agents/handoff.js";
+import type { AgentOutcome, RunAgentOptions } from "./agents/process.js";
+import type { Agent, AgentAdapter, AgentEvent, AgentLimits } from "./agents/types.js";
+import type { Spending } from "./budget/spending.js";
 import { EventLog, type LogEntry } from "./event-log.js";
 import { brief } from "./memory/briefing.js";
 import { type MemoryEvent, MemoryServer } from "./memory/server.js";
@@ -29,7 +31,9 @@ export interface ThreadSpec {
   id: string;
   adapter: AgentAdapter;
   prompt: string;
-  model?: string;
+  model?: string | undefined;
+  /** Who corrects the work if it is not good enough. Defaults to the same agent and model. */
+  fixer?: Agent;
   /** What the board calls the task. Defaults to the prompt. */
   title?: string;
   /** Paths this thread may change. Changes elsewhere are reported, not prevented. */
@@ -68,6 +72,9 @@ export interface RunOptions {
   shareMemory?: boolean;
   baseRef?: string;
   session?: RunSession;
+  /** Everyone who may finish what another agent could not. Without it, failed is failed. */
+  others?: Agent[];
+  spending?: Spending | undefined;
   /** Added to the end of every agent's prompt. */
   note?: string;
   signal?: AbortSignal;
@@ -77,6 +84,8 @@ export interface RunOptions {
 export interface ThreadReport extends AgentOutcome {
   id: string;
   agent: string;
+  /** Who finished it, which can be another agent than the one that started. */
+  by: Agent;
   worktree: Worktree;
   files: string[];
   /** Changed files that the thread did not own. */
@@ -99,7 +108,9 @@ export interface RunReport {
 
 /** Runs every thread in parallel, each in its own worktree cut from the same commit. */
 export async function run(options: RunOptions): Promise<RunReport> {
-  const { threads, limits, signal, onEvent } = options;
+  const { threads, limits, signal, onEvent, spending, others = [] } = options;
+  // First of all, so that a budget that is too small leaves nothing behind.
+  const holds = spending?.budget.shares(threads.length);
   const repo = await findRepoRoot(options.cwd);
   const baseCommit = await resolveCommit(repo, options.baseRef ?? "HEAD");
   await excludeStateDir(repo);
@@ -145,12 +156,19 @@ export async function run(options: RunOptions): Promise<RunReport> {
         });
       }
 
-      const job: AgentJob = { prompt, cwd: worktree.path, limits };
-      if (thread.model) job.model = thread.model;
-      if (memory) job.mcp = { name: "dichestra", ...memory.server.connection(thread.id) };
+      const mcp = memory && { name: "dichestra", ...memory.server.connection(thread.id) };
+      const job = { prompt, cwd: worktree.path, limits, ...(mcp ? { mcp } : {}) };
       const agentOptions: RunAgentOptions = { onEvent: emit, env: { PORT: String(ports[index]) } };
       if (signal) agentOptions.signal = signal;
-      let outcome = await runAgent(thread.adapter, job, agentOptions);
+      const { adapter, model } = thread;
+      const handoff = { spending, hold: holds?.[index], others };
+      const { outcome: ended, by } = await runWithHandoff(
+        { adapter, model },
+        job,
+        agentOptions,
+        handoff,
+      );
+      let outcome = ended;
       memory?.server.finish(thread.id);
       const unreadMessages = memory?.server.unread(thread.id) ?? 0;
 
@@ -176,7 +194,8 @@ export async function run(options: RunOptions): Promise<RunReport> {
       return {
         ...outcome,
         id: thread.id,
-        agent: thread.adapter.label,
+        agent: by.adapter.label,
+        by,
         worktree,
         files: changes.files,
         outsideOwnership,

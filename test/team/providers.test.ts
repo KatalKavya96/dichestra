@@ -73,3 +73,17 @@ it("uses another address for a vendor without the vendor's key", async () => {
   const unknown = { ...redirect, id: "nope" };
   await expect(ProviderStore.open({ ...options, redirect: unknown })).rejects.toThrow("Unknown");
 });
+
+it("uses list prices only for the vendor itself, and the user's prices before that", async () => {
+  const directory = await tempDir();
+  await writeFile(
+    path.join(directory, "prices.json"),
+    JSON.stringify({ "openai/gpt-new": { input: 1, output: 2 } }),
+  );
+  const direct = await ProviderStore.open({ directory, env: {} });
+  expect(direct.price("openai/gpt-new")).toEqual({ input: 1, output: 2 });
+  expect(direct.price("openai/gpt-5")?.input).toBeGreaterThan(0);
+  expect(direct.price("nobody/gpt-5")).toBeUndefined();
+  await writeFile(path.join(directory, "prices.json"), '{"openai/gpt-5": {"input": -1}}');
+  await expect(ProviderStore.open({ directory, env: {} })).rejects.toThrow("prices.json cannot");
+});

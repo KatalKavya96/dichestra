@@ -35,6 +35,7 @@ export function PlanCard({ run, number }: { run: Run; number: number }) {
             <details open={waiting}>
               <summary>
                 <span className="task-title">{task.title}</span>
+                {task.difficulty === "easy" && <span className="quiet small easy">easy</span>}
                 <AgentName id={task.agent} agents={agents} />
               </summary>
               <p className="prose">{task.goal}</p>
@@ -47,6 +48,14 @@ export function PlanCard({ run, number }: { run: Run; number: number }) {
                 </dd>
                 <dt>Finished when</dt>
                 <dd>{task.done_when}</dd>
+                {task.difficulty === "easy" && (
+                  <>
+                    <dt>Model</dt>
+                    <dd>
+                      The cheaper one. If its work is not good enough, the usual one corrects it.
+                    </dd>
+                  </>
+                )}
               </dl>
             </details>
           </li>

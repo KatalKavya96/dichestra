@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { listPrice, type Price } from "../budget/prices.js";
 import {
   adapterFor,
   BUILT_IN,
@@ -64,6 +65,7 @@ export class ProviderStore {
     private readonly env: NodeJS.ProcessEnv,
     private own: Provider[],
     private readonly builtIn: Provider[],
+    private readonly ownPrices: Record<string, Price>,
   ) {}
 
   static async open(
@@ -82,6 +84,7 @@ export class ProviderStore {
       BUILT_IN.map((known) =>
         known.id === redirect?.id ? redirected(known, redirect, env) : known,
       ),
+      await readPrices(path.join(directory, "prices.json")),
     );
     // An unknown name fails here, and one of the user's own already has the right address.
     if (redirect && store.own.includes(store.get(redirect.id))) {
@@ -114,8 +117,29 @@ export class ProviderStore {
     return adapterFor(this.get(provider), model, this.env);
   }
 
-  models(provider: Provider): Promise<ListedModel[]> {
-    return modelsOf(provider, this.env, AbortSignal.timeout(LIST_TIMEOUT_MS));
+  async models(provider: Provider): Promise<ListedModel[]> {
+    const models = await modelsOf(provider, this.env, AbortSignal.timeout(LIST_TIMEOUT_MS));
+    return models.map((model) => {
+      const price = this.price(`${provider.id}/${model.id}`);
+      return price ? { ...model, price: { input: price.input, output: price.output } } : model;
+    });
+  }
+
+  /**
+   * The user's own entry, or the vendor's list price. Another address with the vendor's
+   * models can ask for anything, so there the price is unknown.
+   */
+  price(name: string): Price | undefined {
+    if (Object.hasOwn(this.ownPrices, name)) return this.ownPrices[name];
+    const provider = this.all.find(({ id }) => id === splitName(name).provider);
+    if (!provider) return undefined;
+    if (LOCAL.test(new URL(provider.baseURL).hostname)) return { input: 0, output: 0 };
+    return isBuiltIn(provider) ? listPrice(name) : undefined;
+  }
+
+  /** Where the user can write down the prices that we do not know. */
+  get pricesFile(): string {
+    return path.join(path.dirname(this.file), "prices.json");
   }
 
   /** Asks the provider for its models first, unless told not to. Not every one has a list. */
@@ -171,6 +195,25 @@ function redirected(known: Provider, { baseURL }: Redirect, env: NodeJS.ProcessE
 
 function configDirectory(env: NodeJS.ProcessEnv): string {
   return path.join(env.XDG_CONFIG_HOME || path.join(homedir(), ".config"), "dichestra");
+}
+
+const dollars = z.number().min(0);
+const savedPrices = z.record(
+  z.string(),
+  z.strictObject({ input: dollars, output: dollars, cached: dollars.optional() }),
+);
+
+async function readPrices(file: string): Promise<Record<string, Price>> {
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "{}";
+    throw error;
+  });
+  try {
+    return savedPrices.parse(JSON.parse(text));
+  } catch (error) {
+    const reason = error instanceof z.ZodError ? z.prettifyError(error) : String(error);
+    throw new Error(`${file} cannot be used:\n${reason}`);
+  }
 }
 
 const savedProviders = z.array(newProvider.safeExtend({ id: z.string().regex(/^[a-z0-9-]+$/) }));

@@ -18,6 +18,7 @@ export function claudeCodeAdapter(binary = "claude"): AgentAdapter {
       ];
       if (job.model) args.push("--model", job.model);
       if (job.limits.maxTurns !== undefined) args.push("--max-turns", String(job.limits.maxTurns));
+      if (job.budget) args.push("--max-budget-usd", job.budget.usd.toFixed(4));
       if (!job.mcp) return { command: binary, args };
 
       const { name, url, token } = job.mcp;
@@ -61,6 +62,8 @@ function parseClaudeEvent(raw: unknown): AgentEvent[] {
           text: asString(event.result) || errors || asString(event.subtype),
           usage: event.usage ? parseUsage(asObject(event.usage)) : null,
           costUsd: typeof event.total_cost_usd === "number" ? event.total_cost_usd : null,
+          ...(event.subtype === "error_max_budget_usd" ? { limit: "budget" as const } : {}),
+          ...(event.subtype === "error_max_turns" ? { limit: "turns" as const } : {}),
         },
       ];
     }

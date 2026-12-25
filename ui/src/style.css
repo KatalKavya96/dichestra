@@ -596,6 +596,47 @@ summary {
   overflow-wrap: anywhere;
 }
 
+/* Budget */
+
+.easy {
+  margin-right: 10px;
+}
+
+.budget {
+  display: grid;
+  gap: 6px;
+}
+
+.budget-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--soft);
+}
+
+.budget-bar span {
+  background: var(--accent);
+}
+
+.budget-bar .held {
+  opacity: 0.45;
+}
+
+.captioned {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.budget-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Audit */
 
 .audit {

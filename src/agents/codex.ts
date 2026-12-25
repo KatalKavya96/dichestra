@@ -1,3 +1,4 @@
+import { newInput, type Price } from "../budget/prices.js";
 import { asArray, asNumber, asObject, asString } from "../json.js";
 import type { AgentAdapter, AgentEvent, EventParser, Usage } from "./types.js";
 
@@ -6,7 +7,7 @@ export function codexAdapter(binary = "codex"): AgentAdapter {
     id: "codex",
     label: "Codex",
     // `codex exec` has no turn limit and reports tokens but not money.
-    capabilities: { maxTurns: false, reportsCost: false },
+    capabilities: { maxTurns: false, reportsCost: false, priceFrom: "openai" },
     command(job) {
       const sandbox = job.readOnly ? "read-only" : "workspace-write";
       const args = ["exec", "--json", "--sandbox", sandbox, "--cd", job.cwd];
@@ -25,10 +26,32 @@ export function codexAdapter(binary = "codex"): AgentAdapter {
         }
         env.DICHESTRA_TOKEN = token;
       }
+      if (job.budget?.price) {
+        for (const [key, value] of Object.entries(tokenBudget(job.budget.usd, job.budget.price))) {
+          args.push("-c", `features.rollout_budget.${key}=${JSON.stringify(value)}`);
+        }
+      }
       args.push("-"); // read the prompt from stdin
       return { command: binary, args, env };
     },
     createParser: createCodexParser,
+  };
+}
+
+/**
+ * Codex counts tokens and not money, but each kind can have a weight. With the output price
+ * as the unit, its count is proportional to the cost. It leaves out what comes from the cache.
+ */
+function tokenBudget(usd: number, price: Price) {
+  // A free model has no limit, and Codex wants a number.
+  const unit = price.output || 1e-6;
+  const limit = Math.max(1, Math.floor((usd * 1e6) / unit));
+  return {
+    enabled: true,
+    limit_tokens: limit,
+    sampling_token_weight: 1,
+    prefill_token_weight: newInput(price) / unit,
+    reminder_at_remaining_tokens: [Math.max(1, Math.floor(limit / 5))],
   };
 }
 
@@ -85,6 +108,7 @@ function failure(message: string): AgentEvent {
     text: message || "Codex reported a failed turn",
     usage: null,
     costUsd: null,
+    ...(message === "budget reached" ? { limit: "budget" } : {}),
   };
 }
 

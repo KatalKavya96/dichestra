@@ -141,11 +141,13 @@ it("tells the coordinator what was merged and what was not", async () => {
   });
   const { model, results } = scriptedModel([
     [["submit_plan", { ...plan, tasks: [plan.tasks[0], bad] }]],
+    // Codex does not deliver a review, so this model is asked, and does not either.
+    "It looks fine",
     "Only the API is ready.",
   ]);
   const { result } = await start(model, undefined, true);
   expect(result.merge?.verdicts.map(({ status }) => status)).toEqual(["merged", "rejected"]);
-  expect(JSON.parse(results(1)[0]?.content ?? "").merge).toMatchObject({
+  expect(JSON.parse(results(2)[0]?.content ?? "").merge).toMatchObject({
     checked_by_running_the_project_check: false,
     tasks: [
       { id: "api", status: "merged" },
@@ -153,3 +155,38 @@ it("tells the coordinator what was merged and what was not", async () => {
     ],
   });
 });
+
+it("gives easy tasks to the cheaper model, within a budget, and survives a broken planner", async () => {
+  const easy = { ...plan.tasks[0], difficulty: "easy", goal: JSON.stringify(script()) };
+  const first = scriptedModel([[["read_file", { path: "app.txt" }]]]);
+  const second = scriptedModel([
+    [["submit_plan", { summary: "One", tasks: [easy] }]],
+    "Done after all.",
+  ]);
+  const prices = { input: 1, output: 10 };
+  const result = await coordinate({
+    cwd: await tempRepo(),
+    goal: "Add an API",
+    model: { ...first.model, id: "a/one" },
+    backup: { ...second.model, id: "b/two" },
+    agents: {
+      claude: { adapter: claudeCodeAdapter(FAKE_AGENT), model: "big", easyModel: "small" },
+    },
+    budget: { usd: 2, priceOf: () => prices },
+    limits: { timeoutMs: 10_000 },
+    approve: async () => ({ type: "approve" }),
+    merge: false,
+  });
+  expect(result).toMatchObject({ text: "Done after all.", budget: { limit: 2 } });
+  const { spent = 0, held } = result.budget ?? {};
+  expect(held).toBeCloseTo(0);
+  expect(spent).toBeGreaterThan(0.02);
+  const { path: checkout = "" } = result.report?.threads[0]?.worktree ?? {};
+  const args = JSON.parse(await readFile(path.join(checkout, "args.json"), "utf8")).join(" ");
+  expect(args).toContain("--model small");
+  expect(args).toContain("--max-budget-usd");
+  const log = await readFile(result.logFile, "utf8");
+  expect(log).toContain('"from":"a/one","to":"b/two"');
+});
+
+const script = () => ({ write: { "api.txt": "a\n" }, args: true, emit: [claudeResult()] });

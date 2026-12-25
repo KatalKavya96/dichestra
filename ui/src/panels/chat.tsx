@@ -119,6 +119,12 @@ function Item({ run, item }: { run: Run; item: ChatItem }) {
       return <PlanCard run={run} number={item.number} />;
     case "measured":
       return <MeasuredCard run={run} when={item.when} />;
+    case "switched":
+      return (
+        <p className="quiet">
+          {item.from} failed, so {item.to} takes over: {item.reason}
+        </p>
+      );
     case "threads":
       return (
         <ul className="threads" aria-label="Tasks">

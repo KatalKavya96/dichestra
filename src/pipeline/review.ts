@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type AgentOutcome, type RunAgentOptions, runAgent } from "../agents/process.js";
+import type { AgentOutcome, RunAgentOptions } from "../agents/process.js";
 import type { Agent, AgentLimits, Usage } from "../agents/types.js";
+import { modelWithin, runAgentWithin, type Spending } from "../budget/spending.js";
 import { runLoop, toolEvents } from "../coordinator/loop.js";
 import { repoTools, tool } from "../coordinator/repo-tools.js";
 import { McpHttpServer } from "../mcp-http.js";
@@ -53,6 +54,7 @@ export interface ReviewRequest {
   task: string;
   patch: string;
   limits: AgentLimits;
+  spending?: Spending | undefined;
   /** From the round before, if there was one. */
   previous?: { findings: Finding[]; reply: string } | undefined;
 }
@@ -84,12 +86,12 @@ async function reviewWithAgent(
   request: ReviewRequest,
   options: ReviewOptions,
 ): Promise<Review> {
-  const { checkout, limits } = request;
+  const { checkout, limits, spending } = request;
   const prompt = reviewPrompt(request);
   options.onPrompt(prompt);
   let findings: Finding[] | undefined;
   const server = await McpHttpServer.start(["reviewer"], () => {
-    const mcp = new McpServer({ name: "dichestra", version: "0.9.0" });
+    const mcp = new McpServer({ name: "dichestra", version: "0.10.0" });
     mcp.registerTool(
       SUBMIT.name,
       { description: SUBMIT.description, inputSchema: reviewSchema.shape },
@@ -101,17 +103,18 @@ async function reviewWithAgent(
     return mcp;
   });
   try {
-    const outcome = await runAgent(
-      reviewer.adapter,
+    const outcome = await runAgentWithin(
+      reviewer,
       {
         prompt,
         cwd: checkout,
         limits,
         readOnly: true,
         mcp: { name: "dichestra", ...server.connection("reviewer") },
-        ...(reviewer.model ? { model: reviewer.model } : {}),
       },
       options,
+      spending,
+      spending?.budget.half(),
     );
     if (!findings) {
       const reason = outcome.status === "completed" ? "it submitted nothing" : outcome.text;
@@ -145,7 +148,7 @@ async function reviewWithModel(
   });
   const timeout = AbortSignal.timeout(limits.timeoutMs);
   const text = await runLoop({
-    model,
+    model: modelWithin(model, request.spending),
     system: "You review changes to a code base, made by other people's coding agents.",
     prompt,
     tools: [...repoTools(checkout, commit, READING_BUDGET), submit],

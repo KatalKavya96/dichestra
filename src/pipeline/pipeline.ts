@@ -1,13 +1,12 @@
 import path from "node:path";
-import {
-  type AgentOutcome,
-  type AgentStatus,
-  type RunAgentOptions,
-  runAgent,
-} from "../agents/process.js";
+import { runWithHandoff } from "../agents/handoff.js";
+import type { AgentOutcome, AgentStatus, RunAgentOptions } from "../agents/process.js";
 import type { Agent, AgentEvent, AgentLimits, Usage } from "../agents/types.js";
+import { BudgetSpent } from "../budget/budget.js";
+import type { Spending } from "../budget/spending.js";
 import type { EventLog } from "../event-log.js";
 import { git } from "../git.js";
+import { explain } from "../models/explain.js";
 import type { RunReport, RunSession, ThreadReport, ThreadSpec } from "../run.js";
 import {
   addCheckout,
@@ -74,7 +73,10 @@ export interface PipelineOptions {
   agents: Agent[];
   /** Reviews everything, except work of its own. */
   reviewer?: Reviewer | undefined;
+  /** Steps in when a reviewer fails, so that good work is not lost over it. */
+  backupReviewer?: Reviewer | undefined;
   limits: AgentLimits;
+  spending?: Spending | undefined;
   signal?: AbortSignal | undefined;
   /** Asked once the check has passed. Work that cannot be proven goes back, like a failed check. */
   prove?: (thread: string, commit: string) => Promise<{ ok: boolean; text: string }>;
@@ -215,7 +217,7 @@ export class Pipeline {
       }
       const passed = await this.gate({
         id,
-        author: { adapter: spec.adapter, model: spec.model },
+        author: authorOf(spec, thread),
         task: spec.prompt,
         workspace,
         base: baseCommit,
@@ -353,20 +355,29 @@ export class Pipeline {
     commit: string,
     previous: { findings: Finding[]; reply: string } | undefined,
   ): Promise<Finding[]> {
-    const { repo, limits } = this.options;
+    const { repo, limits, spending, signal, backupReviewer } = this.options;
     const { id, base, task } = change;
-    const reviewer = this.reviewerFor(change.author);
+    let reviewer = this.reviewerFor(change.author);
     const patch = await git(repo, ["diff", "--no-ext-diff", "--no-color", base, commit]);
     // Its own checkout: what tests leave behind should not confuse the reviewer.
     return this.withCheckout(`${id}.review`, async (checkout) => {
       await showCommit(checkout, commit);
-      const { findings, outcome } = await review(
-        { reviewer, checkout, commit, task, patch, limits, previous },
-        {
-          ...this.agentOptions(`${id}.review`),
-          onPrompt: (prompt) => this.starting(id, "review", nameOf(reviewer), prompt),
-        },
-      );
+      const ask = (by: Reviewer) =>
+        review(
+          { reviewer: by, checkout, commit, task, patch, limits, spending, previous },
+          {
+            ...this.agentOptions(`${id}.review`),
+            onPrompt: (prompt) => this.starting(id, "review", nameOf(by), prompt),
+          },
+        );
+      const { findings, outcome } = await ask(reviewer).catch((error: unknown) => {
+        const failed = signal?.aborted || error instanceof BudgetSpent || !backupReviewer;
+        if (failed || nameOf(backupReviewer) === nameOf(reviewer)) throw error;
+        const [from, to] = [nameOf(reviewer), nameOf(backupReviewer)];
+        this.emit(id, { type: "switched", from, to, reason: explain(error) });
+        reviewer = backupReviewer;
+        return ask(reviewer);
+      });
       this.count(id, "review", nameOf(reviewer), outcome);
       this.emit(id, { type: "review", reviewer: nameOf(reviewer), findings });
       return findings;
@@ -376,16 +387,19 @@ export class Pipeline {
   /** Lets the change's author work on it again, and returns its final answer. */
   private async work(change: Change, prompt: string): Promise<string> {
     const { id, author, workspace, kind } = change;
-    const { limits } = this.options;
+    const { limits, spending, agents } = this.options;
     this.starting(id, kind, nameOf(author), prompt);
-    const outcome = await runAgent(
-      author.adapter,
-      { prompt, cwd: workspace, limits, ...(author.model ? { model: author.model } : {}) },
+    const { outcome, by } = await runWithHandoff(
+      author,
+      { prompt, cwd: workspace, limits },
       this.agentOptions(`${id}.${kind}`),
+      { spending, hold: spending?.budget.half(), others: agents },
     );
-    this.count(id, kind, nameOf(author), outcome);
+    // From here on someone else has to review it.
+    change.author = by;
+    this.count(id, kind, nameOf(by), outcome);
     if (outcome.status !== "completed") {
-      throw new Rejected(`${author.adapter.label} could not fix it: ${outcome.text}`);
+      throw new Rejected(`${by.adapter.label} could not fix it: ${outcome.text}`);
     }
     return outcome.text;
   }
@@ -445,7 +459,7 @@ export class Pipeline {
     };
   }
 
-  private emit(thread: string, event: PipelineEvent): void {
+  private emit(thread: string, event: PipelineEvent | SwitchedEvent): void {
     const log: EventLog = this.options.session.log;
     log.append(thread, event.type, event);
     this.options.onEvent?.(thread, event);
@@ -466,6 +480,13 @@ export async function withCheckout<T>(
     // A leftover directory is a nuisance, not a reason to throw away the result.
     await removeCheckout(repo, dir).catch(() => {});
   }
+}
+
+type SwitchedEvent = Extract<AgentEvent, { type: "switched" }>;
+
+/** An easy task that did not pass goes to the better model, unless someone else took over. */
+function authorOf({ adapter, fixer }: ThreadSpec, { by }: ThreadReport): Agent {
+  return fixer && by.adapter.id === adapter.id ? fixer : by;
 }
 
 function rejection(error: unknown): Pick<Verdict, "status" | "reason" | "findings"> {

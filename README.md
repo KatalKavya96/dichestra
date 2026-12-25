@@ -2,7 +2,7 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 9 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
+**Status: phase 10 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
 approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
 they share a task board, facts and messages. Finished work is checked, reviewed by someone else and
 merged onto a branch of its own. You decide whether it goes into yours.
@@ -142,6 +142,35 @@ A model first gets a tiny task, to see that it can call tools. Your choice is sa
 used by all commands. `--coordinator`, `--reviewer`, `--claude-model` and `--codex-model` change it for
 one run.
 
+### Set a budget
+
+"Budget" in the "Models" panel, or `--budget 5`, is the most that one goal may cost in dollars. Money is
+set aside before each step, so agents that work at the same time cannot spend the same dollar. Work that
+reaches its share stops, and what it did until then is kept as a patch.
+
+![Half of a budget of five dollars is spent or set aside. One task moved from Codex to Claude Code. Sample data.](docs/budget.png)
+
+Everything is counted at the vendors' list prices for their APIs. If you use a subscription, that is not
+your bill, but it still limits how much work is done. A model whose price is not known has to be added to
+`~/.config/dichestra/prices.json`, in dollars for a million tokens:
+
+```json
+{ "openrouter/some/model": { "input": 0.5, "output": 2 } }
+```
+
+Codex does not say what it costs. With a budget, choose a model for it.
+
+### Use a cheaper model for easy tasks
+
+Give an agent a second model under "Easy tasks", or with `--claude-easy-model` and `--codex-easy-model`.
+The plan then shows which tasks are easy. If the check or the review finds a problem, the usual model
+corrects it.
+
+### Keep going when something fails
+
+If an agent fails, for example because its plan is used up, the other one continues in the same checkout.
+For the coordinator's model, choose who "Takes over", or use `--backup`. It gets the conversation so far.
+
 ### Add your keys
 
 | Provider     | Key                  |
@@ -202,6 +231,8 @@ only if you say yes at the end. To take the first version of one agent's work in
   shell commands need to be allowed in your Claude settings. Codex runs in its
   `workspace-write` sandbox.
 - **Only Claude Code has a turn limit.** For Codex, only the time limit applies.
+- **A budget can be passed by a part of one call.** Agents notice their limit only after the call that
+  reaches it. Some money is kept back for that, but a very long call can need more.
 - **Cost is Claude Code's own estimate.** On a subscription it is not what you are billed.
   Codex reports tokens but no cost.
 - macOS and Linux only. Stopping an agent relies on POSIX process groups.
@@ -213,6 +244,7 @@ cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, s
         │    └─ models/     Anthropic and OpenAI-compatible APIs
         ├─ audit/           measures tests, plans from the numbers, demands proof
         ├─ web/             serves the interface in ui/ and streams the log to it
+        ├─ budget/          sets money aside, prices, limits for agents and models
         ├─ team/            who has which role, and the providers you added
         ├─ usage/           asks each vendor about your account
         ├─ pipeline/        checks in containers, reviews, one-at-a-time merges

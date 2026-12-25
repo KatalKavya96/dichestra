@@ -4,9 +4,9 @@ import { expect, it } from "vitest";
 import { claudeCodeAdapter } from "../../src/agents/claude-code.js";
 import { codexAdapter } from "../../src/agents/codex.js";
 import { git } from "../../src/git.js";
-import { Pipeline } from "../../src/pipeline/pipeline.js";
+import { Pipeline, type PipelineOptions } from "../../src/pipeline/pipeline.js";
 import type { Reviewer } from "../../src/pipeline/review.js";
-import { run, startRun } from "../../src/run.js";
+import { run, startRun, type ThreadSpec } from "../../src/run.js";
 import { excludeStateDir } from "../../src/worktree.js";
 import { scriptedModel } from "../coordinator/helpers.js";
 import { claudeResult, codexTurn, FAKE_AGENT, tempRepo } from "../helpers.js";
@@ -31,6 +31,8 @@ async function mergeRun(
   scripts: { claude?: object; codex?: object },
   config: object | null = noBugs,
   reviewer?: Reviewer,
+  options: Partial<PipelineOptions> = {},
+  spec: Partial<ThreadSpec> = {},
 ) {
   const repo = await tempRepo();
   if (config) {
@@ -41,12 +43,14 @@ async function mergeRun(
   const baseCommit = (await git(repo, ["rev-parse", "HEAD"])).trim();
   await excludeStateDir(repo);
   const session = startRun(repo);
-  const pipeline = await Pipeline.open({ repo, baseCommit, session, agents, limits, reviewer });
+  const pipeline = await Pipeline.open({
+    ...{ repo, baseCommit, session, agents, limits, reviewer, ...options },
+  });
   const threads = (["claude", "codex"] as const).flatMap((id) => {
     const script = scripts[id];
     if (!script) return [];
     const emit = [id === "claude" ? claudeResult() : codexTurn];
-    return [{ id, adapter: adapters[id], prompt: JSON.stringify({ emit, ...script }) }];
+    return [{ id, adapter: adapters[id], prompt: JSON.stringify({ emit, ...script }), ...spec }];
   });
   const report = await run({ cwd: repo, threads, limits, session, note: pipeline.promptNote });
   const merge = await pipeline.merge(threads, report);
@@ -233,4 +237,28 @@ it("still reviews when the project has no check, and says so", async () => {
 it("stops before any agent runs when the check already fails", async () => {
   const config = { check: "echo broken; false", runOnHost: true };
   await expect(mergeRun({ claude: {} }, config)).rejects.toThrow(/already fails[\s\S]*broken/);
+});
+
+it("asks the backup when a reviewer fails", async () => {
+  const broken = { api: { ...scriptedModel([]).model, id: "own/broken" } };
+  const approves = scriptedModel([[["submit_review", { findings: [] }]], "Fine"]);
+  const { merge } = await mergeRun({ claude: { write: { "a.txt": "a\n" } } }, noBugs, broken, {
+    backupReviewer: { api: approves.model },
+  });
+  expect(merge.verdicts).toMatchObject([{ status: "merged" }]);
+  expect(merge.extraWork).toMatchObject([{ kind: "review", agent: "test/scripted" }]);
+});
+
+it("lets the usual model correct what a cheaper one got wrong", async () => {
+  const fixer = { adapter: adapters.claude, model: "big" };
+  const { repo, merge } = await mergeRun(
+    { claude: { write: { "a.txt": "BUG\n" }, fix: { write: { "a.txt": "ok\n" }, args: true } } },
+    noBugs,
+    undefined,
+    {},
+    { model: "small", fixer },
+  );
+  expect(merge.verdicts).toMatchObject([{ status: "merged" }]);
+  const show = `${merge.result?.branch}:args.json`;
+  expect(JSON.parse(await git(repo, ["show", show])).join(" ")).toContain("--model big");
 });

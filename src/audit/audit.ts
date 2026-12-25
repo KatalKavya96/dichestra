@@ -1,8 +1,9 @@
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { Agent, AgentEvent, AgentLimits } from "../agents/types.js";
+import { type BudgetOptions, openBudget } from "../budget/spending.js";
 import type { CoordinateResult, PlanDecision } from "../coordinator/coordinate.js";
-import { type Plan, taskPrompt } from "../coordinator/plan.js";
+import { type Plan, threadFor } from "../coordinator/plan.js";
 import { git } from "../git.js";
 import type { MemoryEvent } from "../memory/server.js";
 import { normalizePath } from "../ownership.js";
@@ -14,7 +15,7 @@ import {
   withCheckout,
 } from "../pipeline/pipeline.js";
 import type { Reviewer } from "../pipeline/review.js";
-import { type RunReport, type RunSession, run, startRun, type ThreadSpec } from "../run.js";
+import { type RunReport, type RunSession, run, startRun } from "../run.js";
 import { excludeStateDir, findRepoRoot, resolveCommit, showCommit } from "../worktree.js";
 import { type Measurement, measure, type UnsafeCode } from "./measure.js";
 import { isSerious, number, percent, score } from "./numbers.js";
@@ -28,6 +29,7 @@ export interface AuditOptions {
   /** The agents that tasks can be given to, by name. */
   agents: Record<string, Agent>;
   reviewer?: Reviewer | undefined;
+  budget?: BudgetOptions | undefined;
   limits: AgentLimits;
   baseRef?: string | undefined;
   signal?: AbortSignal | undefined;
@@ -61,6 +63,7 @@ export async function audit(options: AuditOptions): Promise<Omit<CoordinateResul
       baseCommit,
     },
   });
+  const spending = openBudget(options.budget, log);
   const say = (text: string) => {
     const event = { type: "message", text } as const;
     log.append("coordinator", event.type, event);
@@ -70,7 +73,11 @@ export async function audit(options: AuditOptions): Promise<Omit<CoordinateResul
   const result = { logFile: log.file, cancelled: false };
   let report: RunReport | undefined;
   let merge: MergeReport | undefined;
-  const withReport = () => ({ ...(report ? { report } : {}), ...(merge ? { merge } : {}) });
+  const withReport = () => ({
+    ...(report ? { report } : {}),
+    ...(merge ? { merge } : {}),
+    ...(spending ? { budget: spending.budget.state } : {}),
+  });
   try {
     const files = await listFiles(repo, baseCommit);
     const paths = checkPaths(options.paths, files);
@@ -119,7 +126,7 @@ export async function audit(options: AuditOptions): Promise<Omit<CoordinateResul
     }
 
     const pipeline = await Pipeline.open({
-      ...{ repo, baseCommit, session, limits, signal, reviewer, onEvent },
+      ...{ repo, baseCommit, session, limits, spending, signal, reviewer, onEvent },
       agents: Object.values(agents),
       prove: (id, commit) =>
         withCheckout({ repo, session, baseCommit }, `${id}.proof`, async (dir) => {
@@ -128,14 +135,12 @@ export async function audit(options: AuditOptions): Promise<Omit<CoordinateResul
           return prove({ goal, config, repo, dir, baseCommit, commit, signal });
         }),
     });
-    const threads = plan.tasks.map((task): ThreadSpec => {
-      const { adapter, model } = agents[task.agent] as Agent;
-      const { id, title, owns } = task;
-      return { id, adapter, title, owns, prompt: taskPrompt(task), ...(model ? { model } : {}) };
-    });
+    const threads = plan.tasks.map((task) => threadFor(task, agents));
     report = await run({
       ...{ cwd: repo, threads, limits, baseRef: baseCommit, session, onEvent },
       shareMemory: true,
+      others: Object.values(agents),
+      spending,
       note: pipeline.promptNote,
       ...(signal ? { signal } : {}),
     });

@@ -1,12 +1,13 @@
 import type { AgentEvent, Usage } from "../../src/agents/types.js";
 import type { Measured } from "../../src/audit/audit.js";
+import type { BudgetState } from "../../src/budget/budget.js";
 import type { PlanDecision } from "../../src/coordinator/coordinate.js";
 import type { Plan } from "../../src/coordinator/plan.js";
 import type { MemoryEvent } from "../../src/memory/server.js";
 import type { MergeReport, PipelineEvent, Verdict } from "../../src/pipeline/pipeline.js";
 import type { HubEntry } from "../../src/web/hub.js";
 
-export type { HubEntry, Measured, MergeReport, Plan, PlanDecision, Verdict };
+export type { BudgetState, HubEntry, Measured, MergeReport, Plan, PlanDecision, Verdict };
 
 export type RunStatus =
   | "starting"
@@ -39,6 +40,7 @@ export type ChatItem =
   | { seq: number; kind: "tools"; count: number }
   | { seq: number; kind: "plan"; number: number }
   | { seq: number; kind: "measured"; when: Measured["when"] }
+  | { seq: number; kind: "switched"; from: string; to: string; reason: string }
   | { seq: number; kind: "threads" }
   | { seq: number; kind: "result" };
 
@@ -93,6 +95,7 @@ export interface Run {
   threadIds: string[];
   threads: Record<string, Thread>;
   usage: Record<string, UsageRow>;
+  budget?: BudgetState;
   merge?: MergeReport;
   acceptedInto?: string;
 }
@@ -173,6 +176,15 @@ function applyToRun(
       run.items.push({ seq, kind: "measured", when: measured.when });
       break;
     }
+    case "budget":
+      run.budget = data as BudgetState;
+      break;
+    case "switched": {
+      const { from, to, reason } = data as Switched;
+      run.items.push({ seq, kind: "switched", from, to, reason });
+      run.model = `${from}, then ${to}`;
+      break;
+    }
     case "message":
       run.items.push({ seq, kind: "message", text: (data as { text: string }).text });
       break;
@@ -231,6 +243,8 @@ function applyToRun(
     }
   }
 }
+
+type Switched = Extract<AgentEvent, { type: "switched" }>;
 
 function startThread(run: Run, id: string, entry: HubEntry, copied: Set<object>): void {
   const data = entry.data as {
@@ -291,6 +305,11 @@ function applyToThread(
   switch (event.type) {
     case "check":
       thread.checkOk = event.ok;
+      break;
+    case "switched":
+      // The first agent's usage is told here, because only the last one ends the step.
+      if (event.used) addUsage(run, event.from, event.used.usage, event.used.costUsd);
+      if (!step) thread.agent = event.to;
       break;
     case "work_finished":
       addUsage(run, event.agent, event.usage, event.costUsd);
