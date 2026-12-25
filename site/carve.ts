@@ -60,7 +60,7 @@ function circle([x, y]: track.Point, radius: number): track.Point[] {
 const font = create(
   await readFile(
     new URL(
-      "../node_modules/@fontsource-variable/geologica/files/geologica-latin-full-normal.woff2",
+      "../node_modules/@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2",
       import.meta.url,
     ),
   ),
@@ -72,13 +72,12 @@ interface Label {
   at: track.Point;
   capHeight: number;
   weight: number;
-  sharp?: number;
   centered?: boolean;
 }
 
-function lettering({ text, at, capHeight, weight, sharp = 0, centered }: Label): Path[] {
+function lettering({ text, at, capHeight, weight, centered }: Label): Path[] {
   if (!("getVariation" in font)) throw new Error("Expected a single variable font");
-  const face = font.getVariation({ wght: weight, SHRP: sharp, CRSV: 0, slnt: 0 });
+  const face = font.getVariation({ wght: weight, opsz: 32 });
   const size = capHeight / face.capHeight;
   const run = face.layout(text);
   let pen = at[0] - (centered ? (run.advanceWidth * size) / 2 : 0);
@@ -148,9 +147,9 @@ const rounded = offset(offset(carved, -0.1), 0.1);
 const metal = areas(combine(ClipType.ctUnion, rounded, [], PolyFillType.pftEvenOdd), true);
 
 const start = track.GOAL.at[0];
-const small = { capHeight: 0.3, weight: 560, centered: true };
+const small = { capHeight: 0.24, weight: 500, centered: true };
+const name: Label = { text: "Dichestra", at: [-9.75, 0.28], capHeight: 1.24, weight: 600 };
 const labels: Label[] = [
-  { text: "Dichestra", at: [-9.85, -0.1], capHeight: 1.85, weight: 560, sharp: 100 },
   { text: "Goal", at: [start, 2.36], ...small },
   { text: "Claude Code", at: [-2.6, 5.92], ...small },
   { text: "Codex", at: [-2.6, 3.72], ...small },
@@ -159,22 +158,24 @@ const labels: Label[] = [
   { text: "Merge", at: [-2.7, -4.42], ...small },
   { text: "Your branch", at: [start, -4.42], ...small },
 ];
-// The three bars of the logo.
+// The three bars of the logo, as high as the capital D.
 const logo = offset(
   [
-    [4.7, 0.2, 1.75],
-    [5.45, 0.2, 1.2],
-    [6.2, 0.2, 2.1],
-  ].map(([x = 0, from = 0, to = 0]) =>
+    [6.1, 1.02],
+    [6.62, 0.73],
+    [7.14, 1.24],
+  ].map(([x = 0, height = 0]) =>
     toPath([
-      [x, from - 0.15],
-      [x, to - 0.15],
+      [x, 0.39],
+      [x, 0.17 + height],
     ]),
   ),
-  0.17,
+  0.11,
   EndType.etOpenRound,
 );
-const engraved = combine(ClipType.ctUnion, [...labels.flatMap(lettering), ...logo], []);
+const outlines = (paths: Path[]) => areas(combine(ClipType.ctUnion, paths, []), false);
+const engraved = outlines([...lettering(name), ...logo]);
+const printed = outlines(labels.flatMap(lettering));
 
 const file = new URL("./src/block.json", import.meta.url);
-await writeFile(file, `${JSON.stringify({ metal, engraved: areas(engraved, false) })}\n`);
+await writeFile(file, `${JSON.stringify({ metal, engraved, printed })}\n`);

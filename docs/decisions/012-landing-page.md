@@ -8,6 +8,13 @@ between them are the task board, facts and messages, the lanes swap sides where 
 other, and the last pin sinks only when the visitor presses the button. A decoration would be easier to
 draw, but would explain nothing.
 
+## Only the block has a color
+
+The page itself is black, white and gray, with the system's own typeface. The first version was green all
+over, with cards, colored sections and buttons that looked raised. Each part asked for attention, so none
+got it. Now each section makes one statement and shows one thing. Copper and steel appear only where they
+mean Claude Code and Codex, and once for money that is set aside.
+
 ## The position of the page is the only input
 
 Where the balls, the pins and the camera are is a function of how far the page is scrolled

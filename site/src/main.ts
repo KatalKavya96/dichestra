@@ -31,6 +31,17 @@ function chapterAt(middle: number): number {
   return next - 2 + clamp((middle - start) / ((centers[next] as number) - start));
 }
 
+/** Lets the text next to the block come and go with it. Its own chapter is always readable. */
+function show(chapter: number) {
+  const root = document.documentElement.style;
+  root.setProperty("--shade", String(clamp((chapter + 0.75) * 2)));
+  stops.forEach((stop, i) => {
+    const content = stop.firstElementChild as HTMLElement;
+    const away = Math.abs(goal.chapter - (i - 1));
+    if (i > 0) content.style.opacity = calm.matches ? "" : String(clamp(1.75 - away * 2.5));
+  });
+}
+
 function release(yes: boolean) {
   goal.released = yes ? 1 : 0;
   button.textContent = yes ? "Put them back" : "Merge into my branch";
@@ -53,6 +64,7 @@ function start(scene: BlockScene) {
     now.y += (goal.y - now.y) * follow * 0.5;
     const step = calm.matches ? 1 : seconds / RELEASE;
     now.released += clamp(goal.released - now.released, -step * 2, step);
+    show(now.chapter);
     scene.draw({
       // Without motion, each chapter is one still picture.
       chapter: calm.matches ? Math.round(now.chapter) : now.chapter,

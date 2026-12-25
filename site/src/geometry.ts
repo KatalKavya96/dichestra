@@ -100,20 +100,23 @@ function inside([x, y]: Point, ring: readonly Point[]): boolean {
   return odd;
 }
 
-const CHAMFER = 0.055;
-const OUTER_CHAMFER = 0.13;
+const CHAMFER = 0.035;
+const OUTER_CHAMFER = 0.07;
 export const CHANNEL_DEPTH = 0.55;
-/** Small lettering is only scratched in, or its floor would lie in the dark. */
-const ENGRAVING = { large: { chamfer: 0.02, depth: 0.12 }, small: { chamfer: 0.006, depth: 0.02 } };
-const SMALL = 0.45;
-export const THICKNESS = 1.7;
+/** The labels are only a scratch, or their floor would lie in the dark. */
+const LETTERING = {
+  engraved: { chamfer: 0.012, depth: 0.05 },
+  printed: { chamfer: 0.004, depth: 0.012 },
+};
+export const THICKNESS = 1.05;
 
 /** Turns the outlines into the block's surfaces, one geometry for each finish. */
-export function carve({ metal, engraved }: { metal: Area[]; engraved: Area[] }) {
+export function carve(block: Record<"metal" | keyof typeof LETTERING, Area[]>) {
   const top = new Mesh();
   const chamfers = new Mesh();
   const walls = new Mesh();
   const letters = new Mesh();
+  const labels = new Mesh();
 
   const cut = (ring: Point[], chamfer: number, depth: number, wall: Mesh) => {
     const upper = inset(ring, chamfer);
@@ -122,7 +125,7 @@ export function carve({ metal, engraved }: { metal: Area[]; engraved: Area[] }) 
     return upper;
   };
 
-  for (const { outer, holes } of metal) {
+  for (const { outer, holes } of block.metal) {
     // Only the piece with a hole reaches the outside of the block. The others stand in the channels.
     const isRim = holes.length > 0;
     const contour = cut(
@@ -133,16 +136,14 @@ export function carve({ metal, engraved }: { metal: Area[]; engraved: Area[] }) 
     );
     const openings = holes.map((ring) => cut(ring, CHAMFER, CHANNEL_DEPTH, walls));
     const rings: Point[][] = [];
-    for (const glyph of engraved) {
-      const first = glyph.outer[0] as Point;
-      if (!inside(first, outer) || holes.some((hole) => inside(first, hole))) continue;
-      const heights = glyph.outer.map(([, y]) => y);
-      const size = Math.max(...heights) - Math.min(...heights);
-      const { chamfer, depth } = ENGRAVING[size < SMALL ? "small" : "large"];
-      rings.push(cut(glyph.outer, chamfer, depth, walls));
-      cap(letters, glyph.outer, glyph.holes, -depth);
-      for (const counter of glyph.holes) {
-        cap(top, cut(counter, chamfer, depth, walls), [], 0);
+    for (const kind of ["engraved", "printed"] as const) {
+      const { chamfer, depth } = LETTERING[kind];
+      for (const glyph of block[kind]) {
+        const first = glyph.outer[0] as Point;
+        if (!inside(first, outer) || holes.some((hole) => inside(first, hole))) continue;
+        rings.push(cut(glyph.outer, chamfer, depth, walls));
+        cap(kind === "printed" ? labels : letters, glyph.outer, glyph.holes, -depth);
+        for (const counter of glyph.holes) cap(top, cut(counter, chamfer, depth, walls), [], 0);
       }
     }
     cap(top, contour, [...openings, ...rings], 0);
@@ -152,5 +153,6 @@ export function carve({ metal, engraved }: { metal: Area[]; engraved: Area[] }) 
     chamfers: chamfers.build(),
     walls: walls.build(),
     letters: letters.build(),
+    labels: labels.build(),
   };
 }

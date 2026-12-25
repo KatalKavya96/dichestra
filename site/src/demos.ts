@@ -68,22 +68,22 @@ const WORK = [
   {
     name: "Claude Code",
     pieces: [
-      { by: "claude", label: "Claude Code works", from: 0, to: 58 },
-      { by: "claude", label: "Fixes", from: 112, to: 127 },
+      { by: "claude", from: 0, to: 58 },
+      { by: "claude", from: 112, to: 127 },
     ],
   },
   {
     name: "Codex",
     pieces: [
-      { by: "codex", label: "Codex works", from: 0, to: 72 },
-      { by: "codex", label: "Reviews", from: 83, to: 112 },
+      { by: "codex", from: 0, to: 72 },
+      { by: "codex", from: 83, to: 112 },
     ],
   },
   {
     name: "Tests",
     pieces: [
-      { by: "check", label: "Tests", from: 72, to: 83 },
-      { by: "check", label: "Tests", from: 127, to: 138 },
+      { by: "check", from: 72, to: 83 },
+      { by: "check", from: 127, to: 138 },
     ],
   },
 ];
@@ -108,8 +108,8 @@ const bars = WORK.flatMap(({ name, pieces }) => {
   const lane = element("div", "", "lane");
   lane.dataset.name = name;
   find("lanes").append(lane);
-  return pieces.map(({ by, label, from, to }) => {
-    const bar = element("span", label, `by-${by}`);
+  return pieces.map(({ by, from, to }) => {
+    const bar = element("span", "", `by-${by}`);
     bar.style.left = `${(from / LENGTH) * 100}%`;
     bar.style.width = `${((to - from) / LENGTH) * 100}%`;
     lane.append(bar);

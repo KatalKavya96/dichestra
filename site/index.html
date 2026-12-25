@@ -4,17 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#1c5547" />
+    <meta name="theme-color" content="#000000" />
     <title>Dichestra</title>
     <meta
       name="description"
       content="Dichestra runs Claude Code and Codex as one team on your repository. It plans the work, checks and reviews every change, and leaves the merge to you."
     />
-    <meta property="og:title" content="Claude Code and Codex, working as one team" />
+    <meta property="og:title" content="Claude Code and Codex. One team." />
     <meta property="og:type" content="website" />
     <meta
       name="claude:search"
-      content="Product landing page for Dichestra, a tool that runs the coding agents Claude Code and Codex as one team on a repository. Scrolling moves a camera over a carved green metal block whose channels are the steps from goal to merge. Below are the interface, a replay to scrub, a mutation testing demo, budgets and setup."
+      content="Product landing page for Dichestra, a tool that runs the coding agents Claude Code and Codex as one team on a repository. Scrolling moves a camera over a carved metal block on black whose channels are the steps from goal to merge. Below are the interface, a replay to scrub, a mutation testing demo, budgets and setup."
     />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./src/style.css" />
@@ -22,17 +22,20 @@
   <body>
     <a class="skip" href="#interface">Skip the animation</a>
     <nav aria-label="Main">
-      <a class="brand" href="#top">
-        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 23V9M16 23V13M24 23V6" /></svg>
-        Dichestra
-      </a>
-      <div>
-        <a href="#how">How it works</a>
-        <a href="#interface">Interface</a>
-        <a href="#tests">Tests</a>
-        <a href="#setup">Setup</a>
+      <div class="wide">
+        <a class="brand" href="#top">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 23V9M16 23V13M24 23V6" /></svg>
+          Dichestra
+        </a>
+        <div class="links">
+          <a href="#how">How it works</a>
+          <a href="#interface">Interface</a>
+          <a href="#tests">Tests</a>
+          <a href="#facts">Specs</a>
+          <a href="https://github.com/KatalKavya96/dichestra">GitHub</a>
+        </div>
+        <a class="button light" href="#setup">Set up</a>
       </div>
-      <a class="button small" href="https://github.com/KatalKavya96/dichestra">GitHub</a>
     </nav>
 
     <main>
@@ -45,40 +48,39 @@
         </div>
 
         <header class="hero" data-stop>
-          <h1>Claude Code and Codex, working as one team</h1>
-          <p>
-            Give Dichestra a goal. It plans the work, runs both agents side by side on your repository,
-            and lets you merge what passed.
+          <h1>Claude Code and Codex. <br />One team.</h1>
+          <p class="lead">
+            Give Dichestra a goal. It plans the work, runs both agents on your repository, and brings
+            you what passed.
           </p>
           <p class="actions">
-            <a class="button" href="#setup">Set it up</a>
-            <a class="button quiet" href="#how">Follow a goal through</a>
+            <a class="button light" href="#setup">Set up</a>
+            <a class="more" href="#how">See how it works</a>
           </p>
         </header>
 
         <ol class="story" aria-label="How a goal becomes a merge">
           <li data-stop id="how">
-            <div class="plate">
-              <h2>It starts with a plan</h2>
+            <div class="caption-text">
+              <h2>It starts with a plan.</h2>
               <p>
-                Say what should change. A coordinator model reads your repository and splits the work
-                into tasks. The agents stay where they are until you approve.
+                <b>Say what should change.</b> A coordinator model reads your repository and splits the
+                work into tasks. No agent moves until you approve.
               </p>
             </div>
           </li>
           <li data-stop>
-            <div class="plate">
-              <h2>Each agent has its own lane</h2>
+            <div class="caption-text">
+              <h2>A lane for each agent.</h2>
               <p>
-                <b class="claude">Claude Code</b> and <b class="codex">Codex</b> work at the same time,
-                each on its own branch in its own git worktree. Their edits cannot collide halfway
-                through a task.
+                Claude Code and Codex work at the same time, <b>each on its own branch in its own git
+                worktree</b>. Their edits cannot collide halfway through a task.
               </p>
             </div>
           </li>
           <li data-stop>
-            <div class="plate">
-              <h2>Three things cross between them</h2>
+            <div class="caption-text">
+              <h2>Three ways to share.</h2>
               <dl>
                 <dt>Task board</dt>
                 <dd>Who is doing what</dd>
@@ -87,42 +89,44 @@
                 <dt>Messages</dt>
                 <dd>What one needs from the other</dd>
               </dl>
-              <p>Whole transcripts never cross, so prompts stay small as the project grows.</p>
+              <p>Whole transcripts never cross, so prompts stay small.</p>
             </div>
           </li>
           <li data-stop>
-            <div class="plate">
-              <h2>Your tests hold the gate</h2>
+            <div class="caption-text">
+              <h2>Your tests hold the gate.</h2>
               <p>
-                Your own test command runs on the exact commit, in a container without network access.
-                If it fails, the work goes back to its author, twice at most.
+                <b>Your own test command runs on the exact commit</b>, in a container without network
+                access. If it fails, the work goes back to its author, twice at most.
               </p>
             </div>
           </li>
           <li data-stop>
-            <div class="plate">
-              <h2>Then they swap sides</h2>
+            <div class="caption-text">
+              <h2>Then they trade places.</h2>
               <p>
                 Codex reviews what Claude Code wrote, and the other way round. A different model has at
-                least partly different blind spots. One blocking finding stops the merge.
+                least partly different blind spots. <b>One blocking finding stops the merge.</b>
               </p>
             </div>
           </li>
           <li data-stop>
-            <div class="plate">
-              <h2>One merge at a time</h2>
+            <div class="caption-text">
+              <h2>Merged one at a time.</h2>
               <p>
-                Two changes can each be right and still break each other. Merging them singly, with the
-                tests after each, shows which one did.
+                Two changes can each be right and still break each other. <b>With the tests after each
+                merge</b>, you know which one did.
               </p>
             </div>
           </li>
           <li data-stop>
-            <div class="plate">
-              <h2>The last pin is yours</h2>
-              <p>Finished work waits on a branch of its own. Yours changes only when you say so.</p>
+            <div class="caption-text">
+              <h2>The last word is yours.</h2>
+              <p>
+                Finished work waits on a branch of its own. <b>Yours changes only when you say so.</b>
+              </p>
               <p class="actions">
-                <button class="button" id="merge" type="button">Merge into my branch</button>
+                <button class="button light" id="merge" type="button">Merge into my branch</button>
                 <span id="merged" role="status"></span>
               </p>
             </div>
@@ -131,32 +135,34 @@
       </div>
 
       <section class="interface" id="interface">
+        <div class="head">
+          <h2>The whole team in one window.</h2>
+          <p class="lead">It opens in your browser and runs on your machine.</p>
+        </div>
         <div class="wide">
-          <h2>The whole team in one window</h2>
-          <p class="lead">
-            It opens in your browser and runs on your machine. Drag, split and close panels until it
-            fits the way you watch.
-          </p>
+          <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: On a phone it scrolls sideways, which the keyboard has to reach. -->
+          <div class="screen" id="screen" role="tabpanel" tabindex="0" aria-labelledby="tab-chat">
+            <div class="window"><img id="shot" src="../docs/interface.png" alt="" /></div>
+          </div>
           <div class="tabs" role="tablist" aria-label="Views of the interface">
             <button role="tab" type="button" id="tab-chat" aria-controls="screen">Chat</button>
-            <button role="tab" type="button" id="tab-watch" aria-controls="screen">Task board</button>
+            <button role="tab" type="button" id="tab-watch" aria-controls="screen">Tasks</button>
             <button role="tab" type="button" id="tab-models" aria-controls="screen">Models</button>
             <button role="tab" type="button" id="tab-evals" aria-controls="screen">Evals</button>
           </div>
-          <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: On a phone it scrolls sideways, which the keyboard has to reach. -->
-          <div class="screen" id="screen" role="tabpanel" tabindex="0" aria-labelledby="tab-chat">
-            <div class="bezel"><img id="shot" src="../docs/interface.png" alt="" /></div>
-            <p class="caption"><span id="caption"></span> <small>Sample data.</small></p>
-          </div>
+          <p class="caption"><span id="caption"></span> <small>Sample data.</small></p>
         </div>
       </section>
 
-      <section class="replay" id="replay">
-        <div class="wide">
-          <h2>Go back to any second of a run</h2>
+      <section class="replay dark" id="replay">
+        <div class="head">
+          <h2>Go back to any second.</h2>
           <p class="lead">
-            Every event is in a log on your disk. Playing it back uses no model, so it costs nothing.
+            Every event of a run is in a log on your disk. <b>Playing it back uses no model, so it costs
+            nothing.</b>
           </p>
+        </div>
+        <div class="wide">
           <div class="player">
             <div class="lanes" id="lanes" aria-hidden="true"></div>
             <input type="range" id="time" min="0" max="139" value="104" aria-label="Moment of the run" />
@@ -165,59 +171,68 @@
             <output id="clock" for="time"></output>
             <p id="event"></p>
           </div>
-          <small>A sample run: “Validate input on the signup route, and test it”.</small>
+          <small>A sample run: “Validate input on the signup route, and test it”. Drag the line.</small>
         </div>
       </section>
 
       <section class="tests" id="tests">
-        <div class="wide split">
+        <div class="head">
+          <h2>Tests that pass can still miss.</h2>
+          <p class="lead">
+            <b>For Python projects, Dichestra breaks your code on purpose</b>, one small change at a
+            time. If your tests still pass, it found a gap, and the agents write a test that closes it.
+          </p>
+        </div>
+        <div class="wide bench">
           <div>
-            <h2>Find the mistakes your tests would let through</h2>
-            <p class="lead">
-              For Python projects, <code>dichestra audit</code> changes your code in small ways and runs
-              the tests on each version. When they still pass, you have found a gap. The agents then
-              write tests, and each has to catch a mistake that the old ones missed.
-            </p>
-            <p>Try it: break the discount, and see whether the tests notice.</p>
-          </div>
-          <div class="bench">
             <pre><code>def pay(total):
     if total <button type="button" id="operator" aria-label="Operator">&gt;=</button> 100:
         return total * 0.9
     return total</code></pre>
-            <ul id="results"></ul>
             <p id="verdict" role="status"></p>
+          </div>
+          <div>
+            <ul id="results"></ul>
             <button type="button" class="button" id="add-test">Add a test at exactly 100</button>
           </div>
         </div>
       </section>
 
       <section class="budget" id="budget">
-        <div class="wide">
-          <h2>Two agents cannot spend the same dollar</h2>
+        <div class="head">
+          <h2>No dollar spent twice.</h2>
           <p class="lead">
-            Set the most that a goal may cost. Money is put aside before each step, so agents that work
-            at the same time cannot both count on it.
+            Set the most that a goal may cost. <b>Money is put aside before each step</b>, so two agents
+            at work cannot both count on it.
           </p>
-          <div class="trough" role="img" aria-label="Of 5 dollars, 61 cents are spent, 1.92 are set aside and 2.47 are left.">
-            <div class="spent" style="--share: 61"><b>$0.61</b> spent</div>
-            <div class="aside" style="--share: 192"><b>$1.92</b> set aside for work in progress</div>
-            <div class="left" style="--share: 247"><b>$2.47</b> left of $5.00</div>
+        </div>
+        <div class="wide">
+          <div class="spending">
+            <div class="bar" aria-hidden="true">
+              <span class="spent" style="--share: 61"></span>
+              <span class="aside" style="--share: 192"></span>
+              <span class="left" style="--share: 247"></span>
+            </div>
+            <dl class="figures">
+              <div><dt class="spent">Spent</dt><dd>$0.61</dd></div>
+              <div><dt class="aside">Set aside for work in progress</dt><dd>$1.92</dd></div>
+              <div><dt class="left">Left of $5.00</dt><dd>$2.47</dd></div>
+            </dl>
+            <small>Sample data, at the vendors’ list prices.</small>
           </div>
-          <small>Sample data, at the vendors’ list prices.</small>
           <div class="pair">
             <div>
-              <h3>If one agent runs out, the other goes on</h3>
+              <h3>One runs out. The other goes on.</h3>
               <p>
                 When a plan is used up or an agent fails, its teammate continues in the same checkout,
                 with what was already done.
               </p>
             </div>
             <div>
-              <h3>Easy tasks can go to a cheaper model</h3>
+              <h3>Easy work goes to a cheaper model.</h3>
               <p>
-                The plan shows which tasks are easy. If the check or the review finds a problem, the
-                usual model corrects it.
+                If you choose one, the plan shows which tasks it gets. When the check or the review finds
+                a problem, the usual model corrects it.
               </p>
             </div>
           </div>
@@ -226,49 +241,47 @@
 
       <section class="facts" id="facts">
         <div class="wide">
-          <h2>What to know before you start</h2>
+          <h2>Specs.</h2>
           <dl>
-            <dt>Runs on</dt>
-            <dd>macOS and Linux, with Node 22.12, git 2.38 and pnpm, or newer. Docker for the checks.</dd>
-            <dt>Builds with</dt>
+            <dt>System</dt>
+            <dd>macOS or Linux. Node 22.12, git 2.38 and pnpm, or newer. Docker for the checks.</dd>
+            <dt>Agents</dt>
             <dd>Claude Code and Codex, signed in to your own accounts. A run costs what that work normally costs you.</dd>
-            <dt>Plans and reviews with</dt>
-            <dd>Models from Anthropic, OpenAI, DeepSeek, xAI, Qwen and OpenRouter, or any service that speaks OpenAI’s protocol, including models on your own machine.</dd>
-            <dt>Keeps its data</dt>
-            <dd>In a folder of your repository that git ignores.</dd>
-            <dt>Does not protect from</dt>
-            <dd>Everything. Checks run in a container, but the agents work on your machine, in their vendors’ own sandboxes. Read the final diff yourself.</dd>
-            <dt>How far it is</dt>
-            <dd>New. It was tested with the real Claude Code and Codex programs against stand-ins for their services, but not yet with real accounts.</dd>
+            <dt>Models that plan and review</dt>
+            <dd>Anthropic, OpenAI, DeepSeek, xAI, Qwen and OpenRouter, or any service that speaks OpenAI’s protocol, including models on your own machine.</dd>
+            <dt>Data</dt>
+            <dd>Kept in a folder of your repository that git ignores.</dd>
+            <dt>Isolation</dt>
+            <dd>Checks run in a container. The agents work on your machine, in their vendors’ own sandboxes, so read the final diff yourself.</dd>
+            <dt>Status</dt>
+            <dd>New. Tested with the real Claude Code and Codex programs against stand-ins for their services, but not yet with real accounts.</dd>
           </dl>
         </div>
       </section>
 
-      <section class="setup" id="setup">
-        <div class="wide split uneven">
-          <div>
-            <h2>Give them their first goal</h2>
-            <p class="lead">
-              Sign in to <code>claude</code> and <code>codex</code> first, and set
-              <code>ANTHROPIC_API_KEY</code> for the coordinator. If you use Claude Code with a
-              subscription, name it <code>DICHESTRA_ANTHROPIC_API_KEY</code> instead, or its work is
-              billed to that key.
-            </p>
-            <p class="actions">
-              <a class="button" href="https://github.com/KatalKavya96/dichestra#readme">Read the guide</a>
-            </p>
-          </div>
-          <div class="terminal">
-            <pre id="commands"><code>git clone https://github.com/KatalKavya96/dichestra
+      <section class="setup dark" id="setup">
+        <div class="head">
+          <h2>Give them a goal.</h2>
+          <p class="lead">Sign in to Claude Code and Codex, then start Dichestra in any repository.</p>
+        </div>
+        <div class="terminal">
+          <pre id="commands"><code>git clone https://github.com/KatalKavya96/dichestra
 cd dichestra
 pnpm install &amp;&amp; pnpm build
 npm link
 
 cd ~/some/project
 dichestra ui</code></pre>
-            <button type="button" class="button quiet small" id="copy">Copy</button>
-          </div>
+          <button type="button" class="button" id="copy">Copy</button>
         </div>
+        <p class="note">
+          The coordinator needs <code>ANTHROPIC_API_KEY</code>. If you use Claude Code with a
+          subscription, name it <code>DICHESTRA_ANTHROPIC_API_KEY</code>, or its work is billed to that
+          key.
+        </p>
+        <p class="actions">
+          <a class="more" href="https://github.com/KatalKavya96/dichestra#readme">Read the guide</a>
+        </p>
       </section>
     </main>
 
@@ -276,8 +289,8 @@ dichestra ui</code></pre>
       <div class="wide">
         <span>Dichestra, by Kavya Katal</span>
         <a href="https://github.com/KatalKavya96/dichestra">Source</a>
-        <a href="https://github.com/KatalKavya96/dichestra/tree/main/docs/decisions">Why it is built this way</a>
-        <small>Not affiliated with Anthropic or OpenAI.</small>
+        <a href="https://github.com/KatalKavya96/dichestra/tree/main/docs/decisions">Design decisions</a>
+        <span>Not affiliated with Anthropic or OpenAI.</span>
       </div>
     </footer>
     <script type="module" src="./src/main.ts"></script>

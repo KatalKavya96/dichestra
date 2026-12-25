@@ -1,5 +1,4 @@
 import {
-  ACESFilmicToneMapping,
   BackSide,
   CanvasTexture,
   Color,
@@ -9,6 +8,7 @@ import {
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
+  NeutralToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
@@ -24,7 +24,7 @@ import {
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import block from "./block.json";
-import { type Area, CHANNEL_DEPTH, carve, GRAIN, THICKNESS } from "./geometry";
+import { CHANNEL_DEPTH, carve, GRAIN, THICKNESS } from "./geometry";
 import { type Agent, ballAt, between, clamp, type Keys, PINS, type PinName, pinAt } from "./motion";
 import { BALL, CHANNEL_WIDTH, type Point, SLAB } from "./track";
 
@@ -36,18 +36,18 @@ const view = (from: [number, number, number], to: Point): View => ({
 
 /** Where the camera is in each chapter. -1 is the top of the page. */
 const VIEWS: Keys<View> = [
-  [-1, view([-5, -30, 21], [0.25, 0.9])],
+  [-1, view([-2.5, -33, 17], [0.25, 0.9])],
   [0, view([-11.5, -4.5, 8.5], [-7.3, 3.7])],
   [1, view([-8, -4, 9], [-2.6, 3.9])],
   [2, view([-0.4, -2.2, 9.4], [0.7, 4])],
   [3, view([9.6, -3.2, 7.2], [4.4, 4])],
-  [4, view([6.6, -10.4, 8], [2.4, -2.1])],
-  [5, view([-0.6, -11.2, 8.4], [-2.9, -2.2])],
-  [6, view([-9.6, -10.6, 7], [-7, -2])],
+  [4, view([4.6, -9.4, 10.6], [2.3, -2])],
+  [5, view([-1.6, -9.8, 10.4], [-2.9, -2])],
+  [6, view([-9.4, -9.6, 8.6], [-7, -1.9])],
 ];
 
 /** An upright screen starts with the left half, or the whole block would be tiny. */
-const NARROW_VIEWS: Keys<View> = [[-1, view([-9.5, -30, 23], [-4.3, 0.9])], ...VIEWS.slice(1)];
+const NARROW_VIEWS: Keys<View> = [[-1, view([-5, -30, 23], [-4.3, 0.9])], ...VIEWS.slice(1)];
 
 /** The studio's walls, from the ceiling down to a dark floor. The hard line makes metal look like metal. */
 function horizon(): CanvasTexture {
@@ -56,12 +56,12 @@ function horizon(): CanvasTexture {
   canvas.height = 512;
   const context = canvas.getContext("2d") as CanvasRenderingContext2D;
   const gradient = context.createLinearGradient(0, 0, 0, 512);
-  gradient.addColorStop(0, "#a3aca9");
-  gradient.addColorStop(0.3, "#7f8e89");
-  gradient.addColorStop(0.47, "#c4cfcb");
-  gradient.addColorStop(0.5, "#101e1a");
-  gradient.addColorStop(0.6, "#1d3931");
-  gradient.addColorStop(1, "#456258");
+  gradient.addColorStop(0, "#2b2d2e");
+  gradient.addColorStop(0.36, "#2a2c2d");
+  gradient.addColorStop(0.49, "#8d9294");
+  gradient.addColorStop(0.51, "#0a0a0b");
+  gradient.addColorStop(0.75, "#16191a");
+  gradient.addColorStop(1, "#202524");
   context.fillStyle = gradient;
   context.fillRect(0, 0, 4, 512);
   const texture = new CanvasTexture(canvas);
@@ -85,11 +85,11 @@ function studio(): Scene {
     mesh.lookAt(0, 0, 0);
     scene.add(mesh);
   };
-  lamp([26, 7], [-6, 22, 17], 5);
-  lamp([7, 30], [-25, -2, 14], 3.6, 1);
-  lamp([5, 26], [25, 4, 10], 4.5);
-  lamp([18, 4], [4, -24, 12], 2.2, 1);
-  lamp([8, 8], [6, 4, 28], 0.9);
+  lamp([36, 8], [0, 25, 13.5], 2);
+  lamp([5, 30], [-26, 0, 11], 2.4, 1);
+  lamp([5, 30], [26, 2, 11], 6);
+  lamp([18, 9], [-8, 6, 27], 1.1);
+  lamp([22, 2.5], [0, -26, 9], 3);
   return scene;
 }
 
@@ -145,7 +145,7 @@ export class BlockScene {
   constructor(canvas: HTMLCanvasElement) {
     const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.#renderer = renderer;
-    renderer.toneMapping = ACESFilmicToneMapping;
+    renderer.toneMapping = NeutralToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
@@ -161,25 +161,32 @@ export class BlockScene {
         // The surfaces have no back, so light has to be stopped by the side that faces it.
         shadowSide: DoubleSide,
       });
-    const bare = new MeshStandardMaterial({ color: "#e4e8e5", metalness: 1, roughness: 0.24 });
-    const { top, chamfers, walls, letters } = carve(
-      block as unknown as { metal: Area[]; engraved: Area[] },
+    const bare = new MeshStandardMaterial({ color: "#b9cfc5", metalness: 1, roughness: 0.18 });
+    const { top, chamfers, walls, letters, labels } = carve(
+      block as unknown as Parameters<typeof carve>[0],
     );
-    this.#add(new Mesh(top, colored("#275f51", 0.48)));
+    this.#add(new Mesh(top, colored("#4a625a", 0.38)));
     this.#add(new Mesh(chamfers, bare));
-    this.#add(new Mesh(walls, colored("#2f6e5d", 0.5, 0.3)));
+    this.#add(new Mesh(walls, colored("#455c54", 0.42, 0.8)));
     this.#add(
       new Mesh(
         letters,
         new MeshStandardMaterial({
-          ...{ color: "#eef1ee", metalness: 0.85, roughness: 0.42 },
+          ...{ color: "#cfe0d8", metalness: 1, roughness: 0.16 },
           ...{ bumpMap: noise, bumpScale: 0.05 },
         }),
       ),
     );
+    // Laser marks are matt and pale, so they can be read in any light.
+    this.#add(
+      new Mesh(
+        labels,
+        new MeshStandardMaterial({ color: "#d5dcd9", emissive: "#4a504d", roughness: 0.85 }),
+      ),
+    );
     const { left, right, front, back } = SLAB;
     const [width, depth] = [right - left - 1, back - front - 1];
-    const floor = new Mesh(new PlaneGeometry(width, depth), colored("#1b473c", 0.6, 0.7));
+    const floor = new Mesh(new PlaneGeometry(width, depth), colored("#2f403a", 0.5, 0.85));
     const uv = floor.geometry.getAttribute("uv");
     for (let i = 0; i < uv.count; i++) {
       uv.setXY(i, uv.getX(i) * width * GRAIN, uv.getY(i) * depth * GRAIN);
@@ -194,7 +201,12 @@ export class BlockScene {
 
     const sphere = new SphereGeometry(BALL, 64, 48);
     const ball = (map: CanvasTexture) =>
-      this.#add(new Mesh(sphere, new MeshStandardMaterial({ map, metalness: 1, roughness: 0.13 })));
+      this.#add(
+        new Mesh(
+          sphere,
+          new MeshStandardMaterial({ map, metalness: 1, roughness: 0.15, envMapIntensity: 1.7 }),
+        ),
+      );
     this.#balls = {
       claude: ball(lines("#d98a5c", "#6d3513")),
       codex: ball(lines("#eef0f2", "#5b6166")),
@@ -203,7 +215,7 @@ export class BlockScene {
     for (const name of Object.keys(PINS) as PinName[])
       this.#pins[name] = this.#add(new Mesh(bar, bare));
 
-    const sun = new DirectionalLight("#fff4e6", 2);
+    const sun = new DirectionalLight("#ffffff", 0.75);
     sun.position.set(-9, 13, 19);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -280,8 +292,7 @@ export class BlockScene {
     // Moves the picture away from the text: down below the title, then to the right or up.
     const wide = width > 900;
     const x = wide ? 0.17 * inside : 0;
-    const y =
-      (wide ? 0.165 : aspect < 0.6 ? 0.27 : 0.17) * (1 - inside) - (wide ? 0 : 0.2 * inside);
+    const y = (wide ? 0.24 : aspect < 0.6 ? 0.27 : 0.17) * (1 - inside) - (wide ? 0 : 0.2 * inside);
     this.#camera.setViewOffset(width, height, -x * width, -y * height, width, height);
   }
 }
