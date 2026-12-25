@@ -21,6 +21,10 @@
   --steel: #a9b0b5;
   --bad: #c0291d;
   --good: #1f6b52;
+  /* The space beside the content grows with the window: 23 px on a phone, 103 on a laptop. */
+  --gutter: clamp(22px, 9vw - 12px, 140px);
+  --column: 1040px;
+  --edge: max(var(--gutter), (100vw - var(--column)) / 2);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* Apple's own typeface where it is installed, and its closest free relative elsewhere. */
   font:
@@ -55,19 +59,19 @@ h3 {
 }
 
 h1 {
-  font-size: clamp(2.75rem, min(6vw, 10.4vh), 6rem);
+  font-size: clamp(2.4rem, min(5vw, 8.8vh), 4.8rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
 }
 
 h2 {
-  font-size: clamp(2.5rem, 5.6vw, 5rem);
+  font-size: clamp(2rem, 3.9vw, 3.3rem);
   line-height: 1.05;
   letter-spacing: -0.032em;
 }
 
 h3 {
-  font-size: clamp(1.5rem, 2.3vw, 2rem);
+  font-size: clamp(1.25rem, 1.7vw, 1.5rem);
   line-height: 1.12;
   letter-spacing: -0.022em;
 }
@@ -113,25 +117,25 @@ pre {
 }
 
 .wide {
-  max-width: 1200px;
+  max-width: var(--column);
   margin-inline: auto;
 }
 
 section {
-  padding: clamp(96px, 13vw, 184px) max(5vw, 22px);
+  padding: clamp(72px, min(10vw, 14svh), 136px) var(--gutter);
 }
 
 .head {
-  max-width: 58rem;
+  max-width: 44rem;
   margin-inline: auto;
   text-align: center;
 }
 
 .lead {
   max-width: 35em;
-  margin: 1.4rem auto 0;
+  margin: 1.1rem auto 0;
   color: var(--gray);
-  font-size: clamp(1.15rem, 1.65vw, 1.4rem);
+  font-size: clamp(1.06rem, 1.35vw, 1.2rem);
   font-weight: 500;
   line-height: 1.4;
   letter-spacing: -0.018em;
@@ -238,7 +242,7 @@ nav {
   top: 0;
   height: 48px;
   margin-bottom: -48px;
-  padding: 0 max(5vw, 22px);
+  padding: 0 var(--gutter);
   background: #161617f5;
   color: var(--on-black);
   font-size: 0.82rem;
@@ -321,7 +325,7 @@ nav .button {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .view canvas {
@@ -342,8 +346,13 @@ nav .button {
   content: "";
   position: absolute;
   inset: 0;
-  opacity: var(--shade, 1);
-  background: linear-gradient(90deg, #000 12%, #000000e6 32%, #0000 56%);
+  opacity: var(--shade, 0);
+  background: linear-gradient(
+    90deg,
+    #000 calc(var(--edge) + 9rem),
+    #000000e6 calc(var(--edge) + 19rem),
+    #0000 calc(var(--edge) + 35rem)
+  );
 }
 
 .hero {
@@ -373,22 +382,28 @@ nav .button {
   align-items: center;
   min-height: 100svh;
   margin-bottom: 50vh;
-  padding-inline: max(5vw, 22px, (100vw - 1200px) / 2);
+  padding-inline: var(--edge);
 }
 
 .caption-text {
-  max-width: 25rem;
+  max-width: 22rem;
   pointer-events: auto;
 }
 
+/* The still picture has no shade, so the text brings its own. */
+:root:not(.live) .caption-text {
+  background: var(--black);
+  box-shadow: 0 0 40px 40px var(--black);
+}
+
 .caption-text h2 {
-  font-size: clamp(2.2rem, 4vw, 3.5rem);
+  font-size: clamp(1.85rem, 3.1vw, 2.7rem);
 }
 
 .caption-text p {
   margin-top: 1.2rem;
   color: var(--gray-on-black);
-  font-size: clamp(1.06rem, 1.45vw, 1.25rem);
+  font-size: clamp(1rem, 1.2vw, 1.1rem);
   font-weight: 500;
   line-height: 1.42;
   text-wrap: pretty;
@@ -423,8 +438,10 @@ nav .button {
   background: var(--white);
 }
 
+/* As wide as a window allows that also has to show the heading and the tabs. */
 .screen {
-  margin-top: clamp(48px, 6vw, 80px);
+  max-width: max(560px, 112svh);
+  margin: clamp(36px, 4.4vw, 56px) auto 0;
 }
 
 .window {
@@ -439,7 +456,7 @@ nav .button {
 .window img {
   display: block;
   width: 100%;
-  min-width: 720px;
+  min-width: 640px;
   aspect-ratio: 14 / 9;
   object-fit: contain;
   object-position: top;
@@ -448,7 +465,7 @@ nav .button {
 .caption {
   max-width: 37em;
   min-height: 4.6em;
-  margin: 2.2rem auto 0;
+  margin: 1.6rem auto 0;
   text-align: center;
   text-wrap: balance;
 }
@@ -462,7 +479,7 @@ nav .button {
   display: flex;
   width: fit-content;
   max-width: 100%;
-  margin: clamp(32px, 4vw, 48px) auto 0;
+  margin: clamp(24px, 3vw, 36px) auto 0;
   padding: 4px;
   border-radius: 999px;
   background: #e8e8ed;
@@ -490,7 +507,7 @@ nav .button {
 
 .player {
   position: relative;
-  margin-top: clamp(56px, 7vw, 96px);
+  margin-top: clamp(44px, 5vw, 68px);
 }
 
 .lanes {
@@ -580,12 +597,12 @@ nav .button {
   grid-template-columns: 1fr 2fr;
   gap: 8px 40px;
   align-items: baseline;
-  min-height: 10rem;
-  margin-top: 5rem;
+  min-height: 7.5rem;
+  margin-top: 4.2rem;
 }
 
 .moment output {
-  font-size: clamp(4rem, 9vw, 8rem);
+  font-size: clamp(3.2rem, 6vw, 5rem);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -593,7 +610,7 @@ nav .button {
 }
 
 .moment p {
-  font-size: clamp(1.3rem, 2.3vw, 2rem);
+  font-size: clamp(1.15rem, 1.7vw, 1.45rem);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.022em;
@@ -609,13 +626,13 @@ nav .button {
 .bench {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  margin-top: clamp(48px, 6vw, 80px);
-  border-radius: 28px;
+  margin-top: clamp(40px, 4.4vw, 60px);
+  border-radius: 24px;
   background: var(--white);
 }
 
 .bench > div {
-  padding: clamp(24px, 4.4vw, 60px);
+  padding: clamp(24px, 4vw, 48px);
 }
 
 .bench > div + div {
@@ -623,7 +640,7 @@ nav .button {
 }
 
 .bench pre {
-  font-size: clamp(0.92rem, 1.55vw, 1.2rem);
+  font-size: clamp(0.88rem, 1.3vw, 1rem);
   line-height: 2.1;
 }
 
@@ -647,7 +664,7 @@ nav .button {
 #verdict {
   min-height: 3.6em;
   margin-top: 1.6rem;
-  font-size: clamp(1.15rem, 1.6vw, 1.35rem);
+  font-size: clamp(1.06rem, 1.35vw, 1.15rem);
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.02em;
@@ -684,7 +701,7 @@ nav .button {
 }
 
 .spending {
-  margin-top: clamp(56px, 7vw, 96px);
+  margin-top: clamp(44px, 5vw, 68px);
 }
 
 .bar {
@@ -716,6 +733,7 @@ nav .button {
 .figures {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
+  align-items: end;
   gap: 24px;
   margin-block: 2.4rem 1.4rem;
 }
@@ -737,7 +755,7 @@ nav .button {
 }
 
 .figures dd {
-  font-size: clamp(2.2rem, 6.4vw, 5.2rem);
+  font-size: clamp(2rem, 4.4vw, 3.5rem);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
@@ -747,14 +765,14 @@ nav .button {
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 48px clamp(40px, 7vw, 100px);
-  margin-top: clamp(72px, 9vw, 128px);
+  gap: 40px clamp(40px, 6vw, 80px);
+  margin-top: clamp(56px, 6vw, 84px);
 }
 
 .pair p {
   margin-top: 0.9rem;
   color: var(--gray);
-  font-size: 1.12rem;
+  font-size: 1rem;
   font-weight: 500;
 }
 
@@ -767,12 +785,12 @@ nav .button {
 .facts dl {
   display: grid;
   grid-template-columns: 1fr 3fr;
-  margin-top: clamp(40px, 5vw, 72px);
+  margin-top: clamp(32px, 3.6vw, 48px);
 }
 
 .facts dt,
 .facts dd {
-  padding-block: 1.6rem;
+  padding-block: 1.25rem;
   border-top: 1px solid var(--line);
 }
 
@@ -787,15 +805,15 @@ nav .button {
 
 .terminal {
   position: relative;
-  max-width: 46rem;
-  margin: clamp(48px, 6vw, 72px) auto 0;
-  padding: clamp(22px, 3.4vw, 40px);
+  max-width: 40rem;
+  margin: clamp(36px, 4.4vw, 56px) auto 0;
+  padding: clamp(22px, 3vw, 34px);
   border-radius: 20px;
   background: #1d1d1f;
 }
 
 .terminal pre {
-  font-size: clamp(0.86rem, 1.3vw, 1rem);
+  font-size: clamp(0.82rem, 1.1vw, 0.92rem);
   line-height: 1.9;
 }
 
@@ -824,7 +842,7 @@ nav .button {
 }
 
 footer {
-  padding: 22px max(5vw, 22px) 32px;
+  padding: 22px var(--gutter) 32px;
   background: var(--pale);
   color: var(--gray);
   font-size: 0.82rem;
@@ -852,7 +870,15 @@ footer span:last-child {
   margin-left: auto;
 }
 
-@media (max-width: 900px) {
+/* An upright screen has the text below the picture, not beside it. scene.ts moves the picture. */
+@media (orientation: portrait) {
+  /* Puts the still picture where the camera will show the block. */
+  .view img {
+    inset: calc(70lvh - 54vw) auto auto -4vw;
+    width: 110vw;
+    height: auto;
+  }
+
   .view::after {
     background: linear-gradient(0deg, #000 22%, #000000d9 42%, #0000 62%);
   }
@@ -874,7 +900,15 @@ footer span:last-child {
   .caption-text dd {
     padding-top: 0;
   }
+}
 
+@media (min-aspect-ratio: 13 / 20) and (orientation: portrait) {
+  .view img {
+    top: calc(62.5lvh - 54vw);
+  }
+}
+
+@media (max-width: 900px) {
   .bench,
   .pair {
     grid-template-columns: 1fr;
@@ -910,7 +944,7 @@ footer span:last-child {
   }
 
   .figures dd {
-    font-size: 3.2rem;
+    font-size: 2.5rem;
   }
 
   .facts dl {
@@ -932,6 +966,68 @@ footer span:last-child {
 
   footer span:last-child {
     margin-left: 0;
+  }
+}
+
+/* A small phone, or any phone on its side. */
+@media (max-height: 620px) and (max-width: 950px) {
+  .hero {
+    padding-top: 68px;
+  }
+
+  h1 {
+    font-size: 2rem;
+  }
+
+  .hero .lead,
+  .caption-text p,
+  .caption-text dl {
+    font-size: 0.9rem;
+  }
+
+  .hero .lead {
+    margin-top: 0.6rem;
+  }
+
+  .hero .actions,
+  .caption-text p,
+  .caption-text dl {
+    margin-top: 0.8rem;
+  }
+
+  .caption-text h2 {
+    font-size: 1.6rem;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  h1 {
+    font-size: 1.75rem;
+  }
+
+  h1 br {
+    display: none;
+  }
+
+  .hero .lead {
+    max-width: none;
+  }
+
+  .hero .actions {
+    margin-top: 0.5rem;
+  }
+
+  .story li {
+    padding-top: 48px;
+  }
+
+  .caption-text dt,
+  .caption-text dd {
+    padding-block: 0.3rem;
+  }
+
+  .caption-text dd {
+    padding-top: 0;
   }
 }
 
