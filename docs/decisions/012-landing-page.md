@@ -46,6 +46,13 @@ Measured on a slowed-down processor and network, and without a graphics chip, wh
 - Shaders are compiled while the picture of the block is still shown, and the 3D code is fetched while the
   page is still being read.
 
+## Layout
+
+One custom property, `--gutter`, sets the space beside the content, and `--column` limits its width to
+1040 px. The screenshot is also limited by the window's height, so that its heading and tabs fit with it.
+Where a screen is upright, the text stands below the block and the camera moves the block up. The style
+sheet and `scene.ts` ask the same question for this, so they cannot disagree.
+
 ## It does not claim what nobody measured
 
 There are no speeds, savings or users on the page, because there are none yet. Numbers come from the same

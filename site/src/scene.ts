@@ -44,8 +44,8 @@ const VIEWS: Keys<View> = [
   [6, view([-9.4, -9.6, 8.6], [-7, -1.9])],
 ];
 
-/** An upright screen starts with the left half, or the whole block would be tiny. */
-const NARROW_VIEWS: Keys<View> = [[-1, view([-5, -30, 23], [-4.3, 0.9])], ...VIEWS.slice(1)];
+/** An upright screen looks at the block from a bit higher, where it fills more of the height. */
+const UPRIGHT_VIEWS: Keys<View> = [[-1, view([-2.5, -31, 21], [0.1, 0.9])], ...VIEWS.slice(1)];
 
 /** The studio's walls, from the ceiling down to a dark floor. The hard line makes metal look like metal. */
 function horizon(): CanvasTexture {
@@ -296,15 +296,18 @@ export class BlockScene {
   #aim(chapter: number, [px, py]: Point) {
     const [width, height] = this.#size;
     const aspect = width / height;
-    const { from, to, t } = between(aspect < 1 ? NARROW_VIEWS : VIEWS, chapter);
+    // The style sheet asks the same: is the text beside the picture or below it?
+    const upright = aspect <= 1;
+    const { from, to, t } = between(upright ? UPRIGHT_VIEWS : VIEWS, chapter);
     const target = from.to.clone().lerp(to.to, t);
     const position = from.from.clone().lerp(to.from, t);
     // 0 at the top of the page and 1 once the story has begun.
     const inside = clamp(chapter + 1);
     // On a narrow screen the camera steps back, less so for close-ups, which may be cropped.
-    const start = aspect < 1 ? 0.9 : 1.56;
+    const start = upright ? 1.36 : 1.56;
     const widest = start + (1.1 - start) * inside;
-    const back = Math.max(1, widest / aspect);
+    // At the top of the page the whole block shows, with room around it.
+    const back = Math.max(1, widest / aspect) * (1.14 - 0.14 * inside);
     position.sub(target).multiplyScalar(back).add(target);
     const sway = 1 - 0.6 * inside;
     position.x += px * 2.2 * sway;
@@ -312,9 +315,10 @@ export class BlockScene {
     this.#camera.position.copy(position);
     this.#camera.lookAt(target);
     // Moves the picture away from the text: down below the title, then to the right or up.
-    const wide = width > 900;
-    const x = wide ? 0.17 * inside : 0;
-    const y = (wide ? 0.24 : aspect < 0.6 ? 0.27 : 0.17) * (1 - inside) - (wide ? 0 : 0.2 * inside);
+    const x = upright ? 0 : 0.2 * inside;
+    const below = upright ? (aspect < 0.65 ? 0.2 : 0.12) : height < 500 ? 0.3 : 0.24;
+    const above = upright ? (height < 620 ? 0.27 : 0.2) : 0;
+    const y = below * (1 - inside) - above * inside;
     this.#camera.setViewOffset(width, height, -x * width, -y * height, width, height);
   }
 }
