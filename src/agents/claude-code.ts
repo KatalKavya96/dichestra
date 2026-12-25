@@ -1,6 +1,14 @@
 import { asArray, asNumber, asObject, asString, type JsonObject } from "../json.js";
 import type { AgentAdapter, AgentEvent, PlanLimit, Usage } from "./types.js";
 
+const FOR_THINKING = {
+  // In tokens. Ours are limited already, and a file that is cut off would only be read again.
+  MAX_MCP_OUTPUT_TOKENS: "200000",
+  // The user's environment can say that long calls go on in the background. Then Claude Code
+  // would finish without the answer.
+  CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: "0",
+};
+
 export function claudeCodeAdapter(binary = "claude"): AgentAdapter {
   return {
     id: "claude",
@@ -19,21 +27,31 @@ export function claudeCodeAdapter(binary = "claude"): AgentAdapter {
       if (job.model) args.push("--model", job.model);
       if (job.limits.maxTurns !== undefined) args.push("--max-turns", String(job.limits.maxTurns));
       if (job.budget) args.push("--max-budget-usd", job.budget.usd.toFixed(4));
+      if (job.instructions) {
+        args.push("--system-prompt", job.instructions, "--tools", "", "--strict-mcp-config");
+        args.push("--disable-slash-commands", "--no-session-persistence");
+      }
       if (!job.mcp) return { command: binary, args };
 
-      const { name, url, token } = job.mcp;
+      const { name, url, token, timeoutMs } = job.mcp;
       const server = {
         type: "http",
         url,
         // Otherwise the tools hide behind Claude Code's tool search, and it may never look.
         alwaysLoad: true,
+        // Without it, a call without an answer fails after a minute.
+        ...(timeoutMs ? { timeout: timeoutMs } : {}),
         // Claude Code fills this in from the environment.
         // biome-ignore lint/suspicious/noTemplateCurlyInString: not a JavaScript template
         headers: { Authorization: "Bearer ${DICHESTRA_TOKEN}" },
       };
       args.push("--mcp-config", JSON.stringify({ mcpServers: { [name]: server } }));
       args.push("--allowedTools", `mcp__${name}`);
-      return { command: binary, args, env: { DICHESTRA_TOKEN: token } };
+      return {
+        command: binary,
+        args,
+        env: { DICHESTRA_TOKEN: token, ...(job.instructions ? FOR_THINKING : {}) },
+      };
     },
     createParser: () => parseClaudeEvent,
   };

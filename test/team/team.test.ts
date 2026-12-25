@@ -16,10 +16,14 @@ function capable(id: string) {
   return { model: { ...model, id }, seen };
 }
 
-async function openTeam(options: Partial<TeamOptions> = {}, directory?: string) {
+async function openTeam(
+  options: Partial<TeamOptions> = {},
+  directory?: string,
+  env = { ANTHROPIC_API_KEY: "k" },
+) {
   const repo = directory ?? (await tempDir());
   await mkdir(path.join(repo, ".dichestra"), { recursive: true });
-  const providers = await ProviderStore.open({ directory: await tempDir(), env: {} });
+  const providers = await ProviderStore.open({ directory: await tempDir(), env });
   const adapters = { claude: claudeCodeAdapter(), codex: codexAdapter() };
   const team = await Team.open(repo, { adapters, providers, ...options });
   return { repo, team, file: path.join(repo, ".dichestra", "team.json") };
@@ -68,6 +72,20 @@ it("does not save what was chosen for one time only", async () => {
     reviewer: EACH_OTHER,
     agents: { claude: { on: true }, codex: { on: true, model: "gpt-x" } },
   });
+});
+
+it("plans with the sign-in of an agent if there is no key", async () => {
+  const { team } = await openTeam({}, undefined, { ANTHROPIC_API_KEY: "" });
+  expect(team.members().model.id).toBe("claude");
+  const planning = (planner: string) =>
+    openTeam({ overrides: [{ planner }, { budgetUsd: 1 }, { agent: "codex", model: "gpt-5" }] });
+  expect((await planning("claude/opus")).team.members().model.id).toBe("claude/opus");
+  expect((await planning("codex")).team.members().model.id).toBe("codex");
+  expect((await planning("codex/gpt-secret")).team.view().problem).toContain("openai/gpt-secret");
+  // It would become an option of the program.
+  expect((await planning("claude/--debug")).team.view().problem).toContain(
+    "not the name of a model",
+  );
 });
 
 it("opens without a key, and says what is missing", async () => {

@@ -2,6 +2,12 @@ import { newInput, type Price } from "../budget/prices.js";
 import { asArray, asNumber, asObject, asString } from "../json.js";
 import type { AgentAdapter, AgentEvent, EventParser, Usage } from "./types.js";
 
+/** Ways to look around or to reach something else, switched off when it only has to think. */
+const OWN_TOOLS = ["shell_tool", "view_image", "multi_agent", "goals", "apps", "plugins"];
+
+/** In tokens. Ours are limited already, and by default Codex cuts out the middle of long ones. */
+const LONG_ANSWERS = 200_000;
+
 export function codexAdapter(binary = "codex"): AgentAdapter {
   return {
     id: "codex",
@@ -12,14 +18,21 @@ export function codexAdapter(binary = "codex"): AgentAdapter {
       const sandbox = job.readOnly ? "read-only" : "workspace-write";
       const args = ["exec", "--json", "--sandbox", sandbox, "--cd", job.cwd];
       if (job.model) args.push("--model", job.model);
+      if (job.instructions) {
+        args.push("--ephemeral", "--ignore-user-config", "--skip-git-repo-check");
+        args.push("-c", `developer_instructions=${JSON.stringify(job.instructions)}`);
+        args.push("-c", `tool_output_token_limit=${LONG_ANSWERS}`, "-c", 'web_search="disabled"');
+        for (const tool of OWN_TOOLS) args.push("-c", `features.${tool}=false`);
+      }
       const env: Record<string, string> = {};
       if (job.mcp) {
-        const { name, url, token } = job.mcp;
+        const { name, url, token, timeoutMs } = job.mcp;
         const settings = {
           url,
           bearer_token_env_var: "DICHESTRA_TOKEN",
           // Nobody is there to approve a call, and these tools only touch shared memory.
           default_tools_approval_mode: "approve",
+          ...(timeoutMs ? { tool_timeout_sec: timeoutMs / 1000 } : {}),
         };
         for (const [key, value] of Object.entries(settings)) {
           args.push("-c", `mcp_servers.${name}.${key}=${JSON.stringify(value)}`);

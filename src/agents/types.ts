@@ -62,6 +62,8 @@ export interface McpServerRef {
   name: string;
   url: string;
   token: string;
+  /** How long a call may take, if that is longer than the agent would wait by itself. */
+  timeoutMs?: number;
 }
 
 export interface AgentJob {
@@ -72,6 +74,8 @@ export interface AgentJob {
   mcp?: McpServerRef;
   /** The agent may look but not change files. For reviewers. */
   readOnly?: boolean;
+  /** It is to think and not to build. These replace its own instructions, and it has no tools but ours. */
+  instructions?: string;
   /** The agent has to stop by itself when this is used up. */
   budget?: { usd: number; price?: Price };
 }

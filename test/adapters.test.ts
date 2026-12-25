@@ -37,6 +37,19 @@ it("loads the memory tools up front in Claude Code", () => {
   expect(config.mcpServers.dichestra.alwaysLoad).toBe(true);
 });
 
+it("gives an agent that only thinks no tools of its own, and time to wait", () => {
+  const mcp = { name: "dichestra", url: "http://127.0.0.1:1/mcp", token: "t", timeoutMs: 5_000 };
+  const thinking = { ...job, mcp, instructions: 'Say "yes"' };
+  const claude = claudeCodeAdapter().command(thinking);
+  expect(claude.args[claude.args.indexOf("--tools") + 1]).toBe("");
+  expect(claude.args.join(" ")).toContain('"timeout":5000');
+  expect(claude.env).toMatchObject({ CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: "0" });
+  const codex = codexAdapter().command(thinking).args.join(" ");
+  expect(codex).toContain("features.shell_tool=false");
+  expect(codex).toContain("tool_timeout_sec=5");
+  expect(codex).toContain('developer_instructions="Say \\"yes\\""');
+});
+
 describe("usage", () => {
   it("means the same thing for both vendors", () => {
     // The same call: 100 input tokens, 70 of them cached. Claude reports the parts,

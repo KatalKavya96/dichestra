@@ -68,8 +68,9 @@ Options:
   --codex-model <name>      model for Codex
   --claude-easy-model <name>, --codex-easy-model <name>
                             cheaper model for the tasks that the coordinator calls easy
-  --coordinator <name>      model that plans, as <provider>/<model>
-                            (default anthropic/claude-opus-5-6)
+  --coordinator <name>      model that plans, as <provider>/<model>, or claude, codex or
+                            claude/<model> to use your sign-in there (default: claude, or
+                            anthropic/claude-opus-5-6 if ANTHROPIC_API_KEY is set)
   --backup <name>           model that takes over if the coordinator's fails
   --budget <dollars>        the most this may cost, at the vendors' list prices for their APIs
   --reviewer <name>         who reviews: claude, codex or a model as <provider>/<model>
@@ -84,7 +85,8 @@ Options:
 What you choose in the "Models" panel of dichestra ui is remembered for this project and
 used by all commands. These options are for one time only.
 
-Models need their provider's API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
+With claude or codex as the coordinator you need no API key. Your plan or sign-in there is
+used. Other models need their provider's API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY,
 XAI_API_KEY, DASHSCOPE_API_KEY or OPENROUTER_API_KEY. Put DICHESTRA_ in front of the name,
 as in DICHESTRA_OPENAI_API_KEY, to keep a key away from the agents. An address from
 --coordinator-url gets only the key in DICHESTRA_API_KEY.

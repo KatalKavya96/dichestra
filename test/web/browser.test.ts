@@ -248,6 +248,9 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     const { page, problems } = await open(server.url);
     await page.getByRole("button", { name: "Choose who plans" }).click();
     const models = page.locator(".models");
+    // There is no key, so the agent's sign-in is used.
+    await models.locator(".role", { hasText: "Plans" }).getByText("With your sign-in").waitFor();
+    await models.getByRole("button", { name: "Let it take over: Codex" }).waitFor();
     const save = async (label: string, text: string) => {
       const field = models.getByLabel(label, { exact: true });
       await field.fill(text);

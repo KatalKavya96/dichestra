@@ -12,15 +12,14 @@ into yours.
 
 ## Try it
 
-You need Node 22.12 or newer, git 2.38 or newer, pnpm, and both CLIs installed and signed in (`claude`
-and `codex`). To run your project's tests in a container, you also need Docker.
+You need Node 22.12 or newer, git 2.38 or newer, pnpm, and both CLIs installed and signed in (`claude` and
+`codex`). Your Claude and ChatGPT plans are enough. No API key is needed. To run your project's tests in a
+container, you also need Docker.
 
 ```sh
 pnpm install
 pnpm build
 npm link            # puts `dichestra` on your PATH
-
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 
 cd ~/some/project   # any git repository with at least one commit
 dichestra ui        # prints a link to open in your browser
@@ -181,8 +180,9 @@ The agents use your own accounts, so a run costs whatever that work normally cos
 
 The "Models" panel shows three roles. Drag a model or an agent onto one, or use the buttons:
 
-- **Plans:** the coordinator's model. The default is `anthropic/claude-opus-5-6`, which Anthropic only
-  offers to organizations with 30-day data retention.
+- **Plans:** the coordinator's model. By default it is reached through Claude Code and your sign-in there.
+  If `ANTHROPIC_API_KEY` is set, the default is `anthropic/claude-opus-5-6` with that key, which Anthropic
+  only offers to organizations with 30-day data retention.
 - **Builds:** Claude Code and Codex, each with a model of your choice, or switched off.
 - **Reviews:** the agents review each other, or one agent or model reviews everything.
 
@@ -191,6 +191,24 @@ The "Models" panel shows three roles. Drag a model or an agent onto one, or use 
 A model first gets a tiny task, to see that it can call tools. Your choice is saved for the project and
 used by all commands. `--coordinator`, `--reviewer`, `--claude-model` and `--codex-model` change it for
 one run.
+
+### Plan with your subscription
+
+A model's name says how it is reached:
+
+| Name                         | What is used                                                  |
+| ---------------------------- | ------------------------------------------------------------- |
+| `claude`, `codex`            | your sign-in there, with the model that the agent builds with |
+| `claude/opus`, `codex/gpt-5` | your sign-in there, with this model                           |
+| `anthropic/claude-opus-5-6`  | your API key                                                  |
+
+These names work for `--coordinator` and `--backup`, and those with a slash also for `--reviewer` and as
+the judge of an eval. For example, `--coordinator claude/opus --backup codex` plans with Claude, and
+continues with Codex if that plan is used up.
+
+Planning then counts toward the limits of your plan, like the agents' work does. Dichestra starts the
+vendor's own program and never sees your sign-in. This is meant for your own work with your own accounts.
+For a service that others use, vendors want API keys.
 
 ### Set a budget
 
@@ -222,6 +240,8 @@ If an agent fails, for example because its plan is used up, the other one contin
 For the coordinator's model, choose who "Takes over", or use `--backup`. It gets the conversation so far.
 
 ### Add your keys
+
+Only models that are not reached through a sign-in need one.
 
 | Provider     | Key                  |
 | ------------ | -------------------- |

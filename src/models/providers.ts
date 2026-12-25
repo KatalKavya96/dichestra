@@ -48,7 +48,9 @@ export function splitName(name: string): { provider: string; model: string } {
   const slash = name.indexOf("/");
   const model = name.slice(slash + 1);
   if (slash < 1 || !model) {
-    throw new Error(`"${name}" is not a model name. Use <provider>/<model>`);
+    throw new Error(
+      `"${name}" is not a model name. Use <provider>/<model>, or claude or codex for your sign-in there`,
+    );
   }
   return { provider: name.slice(0, slash), model };
 }
