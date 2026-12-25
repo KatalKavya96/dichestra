@@ -3,3 +3,4 @@ dist/
 .dichestra/
 *.log
 .env*
+dist-site/
