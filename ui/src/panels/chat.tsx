@@ -65,6 +65,11 @@ function Welcome() {
           Find out what your Python tests miss
         </button>
       </p>
+      <p>
+        <button type="button" className="link" onClick={() => showPanel("evals")}>
+          Compare agents and models on your own history
+        </button>
+      </p>
     </div>
   );
 }
@@ -119,6 +124,17 @@ function Item({ run, item }: { run: Run; item: ChatItem }) {
       return <PlanCard run={run} number={item.number} />;
     case "measured":
       return <MeasuredCard run={run} when={item.when} />;
+    case "evals": {
+      const { setup, cells = [] } = run.evals ?? {};
+      return (
+        <p className="quiet">
+          {setup ? `${count(cells.length, "attempt")} finished. ` : "Checking the tasks. "}
+          <button type="button" className="link" onClick={() => showPanel("evals")}>
+            Details
+          </button>
+        </p>
+      );
+    }
     case "switched":
       return (
         <p className="quiet">

@@ -2,6 +2,8 @@
 // Stands in for a real agent CLI. The prompt it reads on stdin is a JSON script:
 // The pipeline calls it again with other prompts, for which the script has parts of its own:
 // { review?, rereview?, fix?, adapt? }, each a script. By default a review approves.
+// When both agents get one prompt, { claude?, codex? } say what only one of them does.
+// { git?: [args] } saves what git prints.
 // { mcp?: [[tool, args]], write?: {path: text}, commit?: true, emit?: [events], env?: true, args?: true, stderr?, child?: true, hang?: true, exit?: n }
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -17,7 +19,10 @@ for await (const chunk of process.stdin) input += chunk;
 // The script is one line of the prompt. A briefing may surround it.
 const whole = JSON.parse(input.split("\n").findLast((line) => line.startsWith("{")));
 const role = findRole();
-const script = role ? { emit: [success()], ...(whole[role] ?? {}) } : whole;
+const vendor = process.argv.includes("exec") ? "codex" : "claude";
+const script = role
+  ? { emit: [success()], ...(whole[role] ?? {}) }
+  : { ...whole, ...(whole[vendor] ?? {}) };
 if (role?.includes("review")) script.mcp ??= [["submit_review", { findings: [] }]];
 
 if (script.mcp) await callTools(script.mcp);
@@ -33,6 +38,7 @@ if (script.commit) {
 for (const event of script.emit ?? []) {
   console.log(typeof event === "string" ? event : JSON.stringify(event));
 }
+if (script.git) writeFileSync("git.txt", execFileSync("git", script.git));
 if (script.env) writeFileSync("env.json", JSON.stringify(process.env));
 if (script.args) writeFileSync("args.json", JSON.stringify(process.argv.slice(2)));
 if (script.stderr) console.error(script.stderr);

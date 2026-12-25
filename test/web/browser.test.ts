@@ -9,6 +9,7 @@ import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { Hub } from "../../src/web/hub.js";
 import { scriptedModel } from "../coordinator/helpers.js";
+import { projectWithHistory, prompt } from "../eval/helpers.js";
 import { PLAN, startServer } from "./helpers.js";
 
 interface Window {
@@ -281,6 +282,32 @@ describe.runIf(executablePath)("in a browser", { timeout: 60_000 }, () => {
     await page.getByText("of $4.00 spent").waitFor();
     await inspect(page, "9-spent");
     expect(problems.filter((text) => !text.includes("40"))).toEqual([]);
+  });
+
+  it("compares line-ups on the project's own history", async () => {
+    const { repo, solution, write } = await projectWithHistory();
+    const { server } = await startServer(scriptedModel([]).model, repo);
+    const { page, problems } = await open(server.url);
+    await page.getByRole("button", { name: "Compare agents and models" }).click();
+    const panel = page.locator(".audit");
+    await panel.getByText("There are no tasks yet").waitFor();
+    const task = {
+      ...{ id: "greeting", type: "bug", commit: solution, tests: ["test/greet.test.sh"] },
+      prompt: prompt({ write: { "greet.txt": "hello\n" } }, { write: { "greet.txt": "no\n" } }),
+    };
+    const lineups = {
+      claude: { agents: { claude: {} } },
+      codex: { agents: { codex: { model: "gpt-5" } } },
+    };
+    const evals = { budgetUsd: 2, lineups, tasks: [task, { ...task, id: "again" }] };
+    await write({ "dichestra.evals.json": JSON.stringify(evals) });
+    await panel.getByRole("button", { name: "Read dichestra.evals.json again" }).click();
+    await panel.getByRole("button", { name: "Start 4 attempts for at most $2" }).click();
+    await panel.getByText("claude did better than codex on 2 tasks").waitFor();
+    await panel.getByRole("row", { name: "greeting" }).getByText("Not solved").waitFor();
+    await panel.getByText("Why 2 attempts failed").click();
+    await inspect(page, "11-evals");
+    expect(problems).toEqual([]);
   });
 
   it("sends a change request back to the coordinator", async () => {

@@ -10,6 +10,7 @@ import { audit, type Measured } from "./audit/audit.js";
 import { isSerious, number, score } from "./audit/numbers.js";
 import { type BudgetState, dollars } from "./budget/budget.js";
 import { openBudget } from "./budget/spending.js";
+import { evalCommand, replayCommand } from "./cli-eval.js";
 import { type CoordinateResult, coordinate, type PlanDecision } from "./coordinator/coordinate.js";
 import type { Plan } from "./coordinator/plan.js";
 import type { MemoryEvent } from "./memory/server.js";
@@ -48,6 +49,11 @@ Usage:
                                                      and they share memory
   dichestra run --both "<task>"                      compete: both get the same task
                                                      and work independently
+  dichestra eval                                     compare line-ups on tasks from your
+                                                     project's history
+  dichestra eval add <commit>...                     make tasks from commits with tests
+  dichestra replay [<run>] --coordinator <model>     what would another model have planned?
+  dichestra replay [<run>] --reviewer <name>         what would another reviewer have found?
   dichestra facts [query]                            show what the project remembers
 
 Except with --both, finished work is checked, reviewed by someone else and merged onto a
@@ -69,6 +75,7 @@ Options:
   --reviewer <name>         who reviews: claude, codex or a model as <provider>/<model>
                             (default: the agents review each other)
   --coordinator-url <url>   another address for that provider's API
+  --parallel <n>            for dichestra eval: attempts at the same time (default 1)
   --yes                     start the agents without asking. Never merges into your branch
   --no-merge                stop when the agents finish
   --port <n>                port for dichestra ui (default: any free one)
@@ -110,6 +117,7 @@ async function main(): Promise<number> {
       "coordinator-url": { type: "string" },
       yes: { type: "boolean", default: false },
       port: { type: "string" },
+      parallel: { type: "string", default: "1" },
       "no-merge": { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
@@ -125,9 +133,12 @@ async function main(): Promise<number> {
   const goal = positionals[0] === "goal" ? positionals.slice(1).join(" ").trim() : "";
   const paths = positionals[0] === "audit" ? positionals.slice(1) : [];
   const ui = positionals.length === 1 && positionals[0] === "ui";
+  const command = positionals[0];
+  const evals = command === "eval" || command === "replay";
   if (
     !goal &&
     !ui &&
+    !evals &&
     paths.length === 0 &&
     (positionals.length !== 1 || positionals[0] !== "run")
   ) {
@@ -135,7 +146,7 @@ async function main(): Promise<number> {
     return 2;
   }
   if (
-    (goal || ui || paths.length > 0) &&
+    (goal || ui || evals || paths.length > 0) &&
     (values.both ?? values.claude ?? values.codex) !== undefined
   ) {
     throw new Error(
@@ -201,6 +212,22 @@ async function main(): Promise<number> {
     if (!controller.signal.aborted) await once(controller.signal, "abort");
     await server.close();
     return 0;
+  }
+
+  if (evals) {
+    const options = {
+      ...{ repo, team, limits, signal: controller.signal },
+      ask: process.stdin.isTTY ? (question: string) => ask(question, controller) : undefined,
+    };
+    if (command === "replay") {
+      return replayCommand(positionals[1], options, { coordinator, reviewer });
+    }
+    const parallel = positive("--parallel", values.parallel);
+    if (!Number.isInteger(parallel)) throw new Error("--parallel must be a whole number");
+    const budgetUsd = values.budget ? positive("--budget", values.budget) : undefined;
+    return evalCommand(positionals.slice(1), {
+      ...{ ...options, parallel, budgetUsd, yes: values.yes },
+    });
   }
 
   if (paths.length > 0) {
@@ -275,6 +302,7 @@ async function main(): Promise<number> {
     threads,
     baseRef: baseCommit,
     shareMemory: values.both === undefined,
+    isAll: !pipeline,
     ...(pipeline ? { note: pipeline.promptNote } : {}),
   });
   const merge = await pipeline?.merge(threads, report);

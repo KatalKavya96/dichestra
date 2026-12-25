@@ -75,6 +75,8 @@ export interface RunOptions {
   /** Everyone who may finish what another agent could not. Without it, failed is failed. */
   others?: Agent[];
   spending?: Spending | undefined;
+  /** No review follows, so the agents may use the whole budget. */
+  isAll?: boolean;
   /** Added to the end of every agent's prompt. */
   note?: string;
   signal?: AbortSignal;
@@ -110,7 +112,7 @@ export interface RunReport {
 export async function run(options: RunOptions): Promise<RunReport> {
   const { threads, limits, signal, onEvent, spending, others = [] } = options;
   // First of all, so that a budget that is too small leaves nothing behind.
-  const holds = spending?.budget.shares(threads.length);
+  const holds = spending?.budget.shares(threads.length, options.isAll ? 1 : undefined);
   const repo = await findRepoRoot(options.cwd);
   const baseCommit = await resolveCommit(repo, options.baseRef ?? "HEAD");
   await excludeStateDir(repo);

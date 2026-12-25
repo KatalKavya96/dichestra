@@ -1,5 +1,5 @@
 /** The part that all agents together may start with. The rest is for reviews and fixes. */
-const FOR_AGENTS = 0.7;
+export const FOR_AGENTS = 0.7;
 /** Less than this gets nothing done, and would only be wasted. */
 const LEAST_FOR_AGENT = 0.05;
 
@@ -70,8 +70,8 @@ export class Budget {
   }
 
   /** An equal share for each of several agents that start together. All or nothing. */
-  shares(count: number): Hold[] {
-    const each = (this.available * FOR_AGENTS) / count;
+  shares(count: number, part = FOR_AGENTS): Hold[] {
+    const each = (this.available * part) / count;
     if (each < LEAST_FOR_AGENT) throw new BudgetSpent(this.state);
     return Array.from({ length: count }, () => this.hold(each));
   }
