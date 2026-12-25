@@ -322,5 +322,9 @@ pnpm typecheck
 pnpm lint
 ```
 
+The landing page is in `site/`. `pnpm site` shows it while you work on it, and `pnpm site:build` writes it to
+`dist-site/`, as plain files for any web host. After a change to the channels or the engraved text of its
+block, run `pnpm site:carve`.
+
 The browser tests use an installed Chrome, or the one in `CHROME_PATH`. Without either they are skipped,
 and so are the container tests without Docker.
