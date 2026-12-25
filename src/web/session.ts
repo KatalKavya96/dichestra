@@ -6,6 +6,8 @@ import {
   coordinate,
   type PlanDecision,
 } from "../coordinator/coordinate.js";
+import { EVALS_FILE, loadEvals } from "../eval/config.js";
+import { evaluate } from "../eval/eval.js";
 import { git } from "../git.js";
 import type { MergeReport } from "../pipeline/pipeline.js";
 import { type RunSession, startRun } from "../run.js";
@@ -61,6 +63,26 @@ export class ChatSession {
       () => team.workers(),
       (workers, shared) => audit({ limits, baseRef, ...workers, ...shared, paths }),
     );
+  }
+
+  /** What it may cost is on the button, so a click on that is the approval. */
+  async startEval(): Promise<{ runId: string }> {
+    const { team, limits } = this.options;
+    const evals = await this.evals();
+    if (!evals) throw new RequestError(409, `There is no ${EVALS_FILE} in this project`);
+    return this.start(
+      () => team,
+      (team, { cwd, session, signal }) =>
+        evaluate({ ...{ cwd, session, signal, team, limits, evals }, approve: async () => true }),
+    );
+  }
+
+  async evals() {
+    try {
+      return await loadEvals(this.repo);
+    } catch (error) {
+      throw new RequestError(409, error instanceof Error ? error.message : String(error));
+    }
   }
 
   private start<T>(

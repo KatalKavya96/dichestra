@@ -24,6 +24,7 @@ import { AuditPanel } from "./panels/audit.js";
 import { BoardPanel } from "./panels/board.js";
 import { ChatPanel } from "./panels/chat.js";
 import { DiffPanel } from "./panels/diff.js";
+import { EvalsPanel } from "./panels/evals.js";
 import { MeterPanel } from "./panels/meter.js";
 import { ModelsPanel } from "./panels/models.js";
 import { ThreadPanel } from "./panels/thread.js";
@@ -38,6 +39,7 @@ const components = {
   chat: ChatPanel,
   board: BoardPanel,
   audit: AuditPanel,
+  evals: EvalsPanel,
   approvals: ApprovalsPanel,
   meter: MeterPanel,
   thread: ThreadPanel,

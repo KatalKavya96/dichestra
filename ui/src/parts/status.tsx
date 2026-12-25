@@ -5,6 +5,7 @@ type Tone = "active" | "waiting" | "good" | "bad" | "quiet";
 const STATUS: Record<RunStatus | ThreadStatus, { tone: Tone; icon: string; text: string }> = {
   starting: { tone: "active", icon: "●", text: "Starting" },
   planning: { tone: "active", icon: "●", text: "Planning" },
+  comparing: { tone: "active", icon: "●", text: "Comparing" },
   measuring: { tone: "active", icon: "●", text: "Measuring the tests" },
   awaiting_plan: { tone: "waiting", icon: "?", text: "Waiting for you" },
   working: { tone: "active", icon: "●", text: "Working" },

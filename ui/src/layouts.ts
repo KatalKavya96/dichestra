@@ -14,6 +14,7 @@ export const FIXED_PANELS = {
   chat: "Chat",
   board: "Tasks",
   audit: "Audit",
+  evals: "Evals",
   approvals: "Needs you",
   meter: "Usage",
   models: "Models",

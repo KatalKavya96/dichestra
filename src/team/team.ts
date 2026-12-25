@@ -17,7 +17,7 @@ const line = z.string().trim().min(1).max(200);
 /** Goes to an agent's command line, where a leading dash would make it an option. */
 const agentModel = line.regex(/^[^-]/, "This is not the name of a model");
 
-const lineupSchema = z.strictObject({
+export const lineupSchema = z.strictObject({
   /** The model that plans, as <provider>/<model>. */
   planner: line,
   /** A model, the id of an agent, or EACH_OTHER. */
@@ -36,7 +36,7 @@ const lineupSchema = z.strictObject({
     }),
   ),
 });
-type Lineup = z.infer<typeof lineupSchema>;
+export type Lineup = z.infer<typeof lineupSchema>;
 
 /** One change at a time, so that two browser tabs do not undo each other's. */
 export const teamChange = z.union([
@@ -95,6 +95,11 @@ export class Team {
     return new Team(file, options, saved, current);
   }
 
+  /** Other people for one time, with the same checks. Nothing is saved. */
+  with(lineup: Lineup): Team {
+    return new Team(this.file, this.options, this.saved, lineup);
+  }
+
   /** Throws with the reason if the team cannot work as it is. */
   members(): Members {
     const { planner, backup } = this.current;
@@ -122,11 +127,31 @@ export class Team {
     };
   }
 
+  /** Who works, for others to change. */
+  lineup() {
+    const { planner, reviewer, agents } = this.current;
+    const working = Object.entries(agents).filter(([, { on }]) => on);
+    return {
+      ...{ planner, reviewer },
+      agents: Object.fromEntries(working.map(([id, { on: _, ...models }]) => [id, models])),
+    };
+  }
+
+  /** One agent that works alone, with nobody to plan or review. */
+  soloist(): Pick<Members, "agents" | "budget"> {
+    const ids = Object.keys(this.lineup().agents);
+    this.needAgentPrices(ids);
+    const agents = Object.fromEntries(ids.map((id) => [id, this.agent(id)]));
+    return { agents, budget: this.budget() };
+  }
+
+  readonly priceOf = (name: string) => this.options.providers.price(name);
+
   /** The limit for one goal, if there is one. */
   budget(): BudgetOptions | undefined {
     const { budgetUsd } = this.current;
     if (!budgetUsd) return undefined;
-    return { usd: budgetUsd, priceOf: (name) => this.options.providers.price(name) };
+    return { usd: budgetUsd, priceOf: this.priceOf };
   }
 
   /** An agent with the model chosen for it, whether it is on or not. */
@@ -193,7 +218,7 @@ export class Team {
     };
   }
 
-  private model(name: string): ModelAdapter {
+  model(name: string): ModelAdapter {
     return this.options.createModel?.(name) ?? this.options.providers.adapter(name);
   }
 

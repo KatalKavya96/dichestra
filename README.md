@@ -2,10 +2,11 @@
 
 Dichestra runs coding agents from different vendors as one team on one repository.
 
-**Status: phase 10 of 11.** You give a goal, a coordinator model splits it into tasks, and once you
-approve the plan, Claude Code and Codex work on them side by side. Each has its own git worktree, and
-they share a task board, facts and messages. Finished work is checked, reviewed by someone else and
-merged onto a branch of its own. You decide whether it goes into yours.
+**Status: all 11 phases are built, but it has not been used with real accounts yet.** You give a goal, a
+coordinator model splits it into tasks, and once you approve the plan, Claude Code and Codex work on them
+side by side. Each has its own git worktree, and they share a task board, facts and messages. Finished
+work is checked, reviewed by someone else and merged onto a branch of its own. You decide whether it goes
+into yours.
 
 ![The chat with a plan and two tasks in review, next to one agent's events and the usage so far. Sample data.](docs/interface.png)
 
@@ -105,6 +106,55 @@ audit then adds its own tools. Your checkout stays as it is. For example:
 }
 ```
 
+### Find out which agent, model or team is best for your project
+
+Public benchmarks use other people's code. This uses yours: pick commits from your history that changed
+code and tests, and let several line-ups solve the same problems again.
+
+```sh
+dichestra eval add <commit> <commit>   # writes them to dichestra.evals.json
+dichestra eval                         # checks the tasks, asks, and then runs them
+```
+
+Each attempt starts from the code just before the commit, in a copy without anything that came later. The
+tests of the real commit decide whether it is solved. Without a judge, no model's opinion counts.
+
+Read the prompts in `dichestra.evals.json` before you start, since an agent sees nothing else. There you
+can also say who takes part. Without `lineups`, each agent alone is compared with your team:
+
+```json
+{
+  "budgetUsd": 20,
+  "repeat": 2,
+  "judge": "deepseek/deepseek-chat",
+  "lineups": {
+    "claude": { "agents": { "claude": { "model": "opus" } } },
+    "codex": { "agents": { "codex": { "model": "gpt-5" } } },
+    "team": {
+      "planner": "anthropic/claude-opus-5-6",
+      "agents": { "claude": {}, "codex": { "model": "gpt-5" } }
+    }
+  },
+  "tasks": []
+}
+```
+
+![Three line-ups on six tasks, with what each solved, its cost and its time. Sample data.](docs/evals.png)
+
+The money is split equally between all attempts. The optional judge compares only work that passes, and
+sees each pair in both orders. The result also says when a difference can be luck, which with few tasks
+is almost always the case. What each agent alone solved is shown to the coordinator the next time it
+hands out tasks. "Evals" in the "Panels" menu does the same in the browser.
+
+### Ask what someone else would have done
+
+```sh
+dichestra replay --coordinator deepseek/deepseek-chat   # another plan for the last goal
+dichestra replay <run> --reviewer codex                 # another review of the same changes
+```
+
+Both show the old answer next to the new one, and change nothing in your project.
+
 ### Split the work yourself
 
 This needs no coordinator:
@@ -202,6 +252,7 @@ Everything is under `.dichestra/` in the target repository, which git is told to
 | `memory.db`                | What the project remembers, across runs             |
 | `layout.json`              | How you arranged the panels in the browser          |
 | `team.json`                | Who plans, builds and reviews in this project       |
+| `skills.json`              | How many eval tasks each agent solved               |
 | `runs/<run>/events.jsonl`  | Every event from every agent, in order              |
 | `runs/<run>/<agent>.patch` | Everything that agent changed since the base commit |
 | `wt/<run>/<agent>/`        | The agent's checkout, on branch `dx/<run>/<agent>`  |
@@ -221,6 +272,9 @@ only if you say yes at the end. To take the first version of one agent's work in
   for a full picture. It has 30 minutes, and code outside of functions is not changed.
 - **100% is not the goal of an audit.** Some changes make no difference to anyone, and no test can catch
   them.
+- **An eval cannot hide the internet.** If your project is public, an agent could look up the real solution
+  there. The model may also know it from its training.
+- **Each eval attempt starts from nothing.** It runs `setup` again, so it takes a while.
 - **Reviews cost tokens.** Each change is reviewed at least once, and again after every fix.
 - **A finished agent cannot be reached.** If a teammate writes too late, the report says how many
   messages went unread.
@@ -243,6 +297,8 @@ only if you say yes at the end. To take the first version of one agent's work in
 cli.ts ─┬─ coordinator/     reads the repository, plans, starts the run, sums up
         │    └─ models/     Anthropic and OpenAI-compatible APIs
         ├─ audit/           measures tests, plans from the numbers, demands proof
+        ├─ eval/            tasks from history, sandboxes, scores, judge
+        ├─ replay.ts        the same plan or review by someone else
         ├─ web/             serves the interface in ui/ and streams the log to it
         ├─ budget/          sets money aside, prices, limits for agents and models
         ├─ team/            who has which role, and the providers you added

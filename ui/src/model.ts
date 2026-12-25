@@ -3,6 +3,7 @@ import type { Measured } from "../../src/audit/audit.js";
 import type { BudgetState } from "../../src/budget/budget.js";
 import type { PlanDecision } from "../../src/coordinator/coordinate.js";
 import type { Plan } from "../../src/coordinator/plan.js";
+import type { Cell, CellResult, EvalSetup, Judgement } from "../../src/eval/numbers.js";
 import type { MemoryEvent } from "../../src/memory/server.js";
 import type { MergeReport, PipelineEvent, Verdict } from "../../src/pipeline/pipeline.js";
 import type { HubEntry } from "../../src/web/hub.js";
@@ -13,6 +14,7 @@ export type RunStatus =
   | "starting"
   | "planning"
   | "measuring"
+  | "comparing"
   | "awaiting_plan"
   | "working"
   | "merging"
@@ -40,9 +42,19 @@ export type ChatItem =
   | { seq: number; kind: "tools"; count: number }
   | { seq: number; kind: "plan"; number: number }
   | { seq: number; kind: "measured"; when: Measured["when"] }
+  | { seq: number; kind: "evals" }
   | { seq: number; kind: "switched"; from: string; to: string; reason: string }
   | { seq: number; kind: "threads" }
   | { seq: number; kind: "result" };
+
+/** How far a comparison of line-ups is. */
+export interface EvalProgress {
+  setup?: EvalSetup;
+  checked: { task: string; problem?: string }[];
+  running: Cell[];
+  cells: CellResult[];
+  judged: Judgement[];
+}
 
 export type ThreadEvent = AgentEvent | MemoryEvent | PipelineEvent;
 
@@ -84,6 +96,7 @@ export interface Run {
   goal: string | null;
   /** For an audit, what was measured before and after the work. */
   audit?: Partial<Record<Measured["when"], Measured>>;
+  evals?: EvalProgress;
   /** The model that plans. */
   model?: string;
   startedAt: string;
@@ -163,11 +176,16 @@ function applyToRun(
 ): void {
   switch (type) {
     case "goal": {
-      const { goal, model, audit } = data as { goal: string; model?: string; audit?: true };
+      const { goal, model, audit, ...rest } = data as Goal;
       run.goal = goal;
       if (model) run.model = model;
       if (audit) run.audit = {};
       run.status = audit ? "measuring" : "planning";
+      if (rest.eval) {
+        run.evals = { checked: [], running: [], cells: [], judged: [] };
+        run.status = "comparing";
+        run.items.push({ seq, kind: "evals" });
+      }
       break;
     }
     case "measured": {
@@ -176,6 +194,13 @@ function applyToRun(
       run.items.push({ seq, kind: "measured", when: measured.when });
       break;
     }
+    case "eval_started":
+    case "task_checked":
+    case "cell_started":
+    case "cell_finished":
+    case "judged":
+      if (run.evals) run.evals = nextProgress(run.evals, type, data);
+      break;
     case "budget":
       run.budget = data as BudgetState;
       break;
@@ -234,6 +259,7 @@ function applyToRun(
       run.status = status;
       if (at) run.endedAt = at;
       if (error) run.error = error;
+      if (run.evals) run.evals = { ...run.evals, running: [] };
       for (const id of run.threadIds) {
         if (!UNFINISHED.includes(run.threads[id]?.status as ThreadStatus)) continue;
         const thread = editThread(run, id);
@@ -241,6 +267,35 @@ function applyToRun(
       }
       break;
     }
+  }
+}
+
+interface Goal {
+  goal: string;
+  model?: string;
+  audit?: true;
+  eval?: true;
+}
+
+function nextProgress(evals: EvalProgress, type: string, data: unknown): EvalProgress {
+  const { checked, running, cells, judged } = evals;
+  const cell = data as CellResult;
+  switch (type) {
+    case "eval_started":
+      return { ...evals, setup: data as EvalSetup };
+    case "task_checked":
+      return { ...evals, checked: [...checked, data as EvalProgress["checked"][number]] };
+    case "cell_started":
+      return { ...evals, running: [...running, cell] };
+    case "cell_finished": {
+      const others = running.filter(
+        ({ task, lineup, attempt }) =>
+          task !== cell.task || lineup !== cell.lineup || attempt !== cell.attempt,
+      );
+      return { ...evals, running: others, cells: [...cells, cell] };
+    }
+    default:
+      return { ...evals, judged: [...judged, data as Judgement] };
   }
 }
 

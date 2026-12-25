@@ -596,6 +596,21 @@ summary {
   overflow-wrap: anywhere;
 }
 
+/* Evals */
+
+.about {
+  display: block;
+  font-weight: 400;
+}
+
+.passed-mark {
+  color: var(--good);
+}
+
+.failed-mark {
+  color: var(--bad);
+}
+
 /* Budget */
 
 .easy {

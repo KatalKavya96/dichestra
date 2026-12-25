@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { PlanLimit } from "../agents/types.js";
+import { defaultLineups } from "../eval/config.js";
 import { explain } from "../models/explain.js";
 import type { ProviderStore } from "../team/provider-store.js";
 import { teamChange } from "../team/team.js";
@@ -206,6 +207,16 @@ export class WebServer {
         return;
       case "POST audits":
         send(res, 202, session.startAudit((await readBody(req, auditBody)).paths));
+        return;
+      case "GET evals": {
+        const { lineups, tasks = [], repeat = 1, budgetUsd = 0 } = (await session.evals()) ?? {};
+        const names = Object.keys(lineups ?? defaultLineups(this.options.team.lineup()));
+        const ids = tasks.map(({ id }) => id);
+        send(res, 200, { tasks: ids, lineups: names, repeat, budgetUsd });
+        return;
+      }
+      case "POST evals":
+        send(res, 202, await session.startEval());
         return;
       case "POST runs/plan": {
         const { number, decision } = await readBody(req, planBody);

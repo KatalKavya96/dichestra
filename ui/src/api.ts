@@ -50,6 +50,14 @@ export type TeamView = ReturnType<Team["view"]> & {
   providers: ReturnType<ProviderStore["list"]>;
 };
 
+/** What an eval would do. */
+export interface EvalPlan {
+  tasks: string[];
+  lineups: string[];
+  repeat: number;
+  budgetUsd: number;
+}
+
 export const api = {
   project: async (): Promise<Project> => (await request("GET", "project")).json(),
   team: async (): Promise<TeamView> => (await request("GET", "team")).json(),
@@ -62,6 +70,8 @@ export const api = {
   models: async (providerId: string): Promise<ListedModel[]> =>
     (await request("GET", `providers/${providerId}/models`)).json(),
   startGoal: (goal: string) => request("POST", "goals", { goal }),
+  evals: async (): Promise<EvalPlan> => (await request("GET", "evals")).json(),
+  startEval: () => request("POST", "evals"),
   startAudit: (paths: string[]) => request("POST", "audits", { paths }),
   decidePlan: (runId: string, number: number, decision: PlanDecision) =>
     request("POST", `runs/${runId}/plan`, { number, decision }),
